@@ -549,9 +549,6 @@ body:not([data-ds-dark-theme]) .ts-cell-paint-l4.ts-cell-selected { --ts-ring: #
 .ts-bal-table-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 .ts-bal-table-title { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 .ts-bal-foot { padding: 8px 20px 12px; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 10.5px; color: var(--dsw-alias-label-tertiary); line-height: 1.5; }
-@media (max-width: 720px) {
-  .ts-pt-row { grid-template-columns: minmax(72px, 1.2fr) repeat(2, minmax(58px, 1fr)); font-size: 11px; }
-}
 `;
 
     function apiUrl(routePath) {
