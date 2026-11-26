@@ -1,5 +1,5 @@
 /**
- * dsh-token-spend Host half.
+ * dsh-spend-ledger Host half.
  *
  * Aggregates token usage from the only source of truth the harness has: the
  * committed session logs. Every `assistant/message` event carries the provider
@@ -39,6 +39,14 @@ const READ_CONCURRENCY = 4;
 /** Give up on one unreadable/huge session rather than stalling the page. */
 const READ_TIMEOUT_MS = 25_000;
 const CACHE_TTL_MS = 30_000;
+/**
+ * Fold cache on disk, keyed by session revision. Without it the first open
+ * after every app start re-reads every session log; with it only sessions
+ * whose revision actually changed are read again.
+ */
+const FOLD_CACHE_VERSION = 1;
+/** First background warm-up shortly after mount, then on the configured interval. */
+const WARMUP_DELAY_MS = 8_000;
 /** The durable day ledger; only counters, keyed by day and session id. */
 const LEDGER_VERSION = 1;
 
@@ -49,6 +57,8 @@ export function apply(ctx, config) {
     // Keep the recorded usage of deleted sessions (the point of the ledger).
     retainDeleted: true,
     ledgerPath: '',
+    foldCachePath: '',
+    warmupIntervalMs: 10 * 60_000,
     ...(config ?? {}),
   };
   // session id -> { revision, fold }. Survives across requests, so an unchanged
@@ -57,6 +67,15 @@ export function apply(ctx, config) {
   ctx.inject(['webServer', 'sessionPersistence'], (hctx) => {
     hctx.effect(() => {
       const cache = { at: 0, pending: undefined, value: undefined };
+      const foldCache = createFoldCache(settings);
+      // Keep the aggregate warm: an idle recompute now means an instant page
+      // later. The Host has no document, so no visibility check — a hidden
+      // window still has an open page worth keeping current.
+      const warm = () => {
+        void readAggregate(hctx, settings, cache, folds, false, foldCache).catch(() => {});
+      };
+      const firstTimer = setTimeout(warm, WARMUP_DELAY_MS);
+      const intervalTimer = setInterval(warm, Math.max(MINUTE_MS, settings.warmupIntervalMs));
       const dispose = hctx.webServer.register({
         kind: 'exact',
         path: ROUTE,
@@ -73,18 +92,20 @@ export function apply(ctx, config) {
           const url = new URL(request.url ?? '/', 'http://localhost');
           const refresh = url.searchParams.get('refresh') === '1';
           try {
-            sendJson(response, 200, { ok: true, ...(await readAggregate(hctx, settings, cache, folds, refresh)) });
+            sendJson(response, 200, { ok: true, ...(await readAggregate(hctx, settings, cache, folds, refresh, foldCache)) });
           } catch (error) {
             sendJson(response, 200, { ok: false, error: errorMessage(error) });
           }
         },
       });
       return () => {
+        clearTimeout(firstTimer);
+        clearInterval(intervalTimer);
         cache.value = undefined;
         cache.pending = undefined;
         dispose();
       };
-    }, 'dsh-token-spend: usage route');
+    }, 'dsh-spend-ledger: usage route');
   });
 }
 
@@ -98,13 +119,107 @@ function requestRejection(ctx, request) {
   }
 }
 
-async function readAggregate(ctx, settings, cache, folds, refresh) {
+const MINUTE_MS = 60_000;
+
+/**
+ * Fold results persisted to disk, so the first open after an app start answers
+ * from the previous run's work instead of re-reading every session log. Only
+ * `{ id, revision, fold }` triples are stored — the fold carries counters and
+ * titles, nothing credential-shaped. An unreadable or stale-shaped file is
+ * treated as "no cache": the next full fold rewrites it.
+ */
+function createFoldCache(settings) {
+  const file = foldCacheFile(settings);
+  let loaded = false;
+  let saving = Promise.resolve();
+  let dirty = false;
+  const disk = new Map();
+
+  const ensureLoaded = async () => {
+    if (loaded) return;
+    loaded = true;
+    try {
+      const text = await fs.readFile(file, 'utf8');
+      const parsed = JSON.parse(text);
+      if (parsed?.version !== FOLD_CACHE_VERSION || typeof parsed?.sessions !== 'object' || parsed.sessions === null) return;
+      for (const [id, entry] of Object.entries(parsed.sessions)) {
+        if (entry && typeof entry === 'object' && typeof entry.revision !== 'undefined' && Array.isArray(entry.fold?.records)) {
+          disk.set(id, entry);
+        }
+      }
+    } catch {
+      // Missing or unreadable cache: fall through with an empty map.
+    }
+  };
+
+  const save = async () => {
+    const sessions = {};
+    for (const [id, entry] of disk) sessions[id] = entry;
+    const payload = { version: FOLD_CACHE_VERSION, updatedAt: Date.now(), sessions };
+    const temporary = `${file}.${process.pid}.tmp`;
+    try {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(temporary, JSON.stringify(payload), 'utf8');
+      await fs.rename(temporary, file);
+    } catch {
+      // A read-only home must not break folding; the next save retries.
+      try { await fs.rm(temporary, { force: true }); } catch {}
+    }
+  };
+
+  return {
+    /** `entry` when the stored revision still matches, otherwise `undefined`. */
+    async get(id, revision) {
+      await ensureLoaded();
+      const entry = disk.get(id);
+      return entry !== undefined && entry.revision === revision ? entry.fold : undefined;
+    },
+    /** Remember one fold; the write is coalesced — at most one pending save. */
+    async put(id, revision, fold) {
+      if (fold === undefined) {
+        if (disk.delete(id)) dirty = true;
+        return;
+      }
+      disk.set(id, { revision, fold });
+      dirty = true;
+    },
+    /** Flush pending changes; awaited nowhere on the hot path. */
+    async flush() {
+      if (!dirty) return;
+      dirty = false;
+      const current = saving.then(save, save);
+      saving = current.catch(() => {});
+      return current;
+    },
+  };
+}
+
+/** `<DSH_HOME>/storages/token-spend/fold-cache.json`, or the configured override. */
+function foldCacheFile(settings) {
+  if (typeof settings.foldCachePath === 'string' && settings.foldCachePath.length > 0) return settings.foldCachePath;
+  const home = process.env.DSH_HOME && process.env.DSH_HOME.length > 0
+    ? process.env.DSH_HOME
+    : path.join(os.homedir(), '.dsh');
+  return path.join(home, 'storages', 'token-spend', 'fold-cache.json');
+}
+
+async function readAggregate(ctx, settings, cache, folds, refresh, foldCache) {
   const now = Date.now();
   if (!refresh && cache.value !== undefined && now - cache.at < settings.cacheTtlMs) {
     return { ...cache.value, cached: true };
   }
   if (!refresh && cache.pending !== undefined) return cache.pending;
-  const pending = collect(ctx, settings, folds).then((value) => {
+  // Stale-while-revalidate: an expired cache answers immediately (flagged
+  // `stale`) while the fresh fold runs in the background, so reopening the
+  // page never waits for a full re-read.
+  if (!refresh && cache.value !== undefined) {
+    void collect(ctx, settings, folds, foldCache).then((value) => {
+      cache.value = value;
+      cache.at = Date.now();
+    }).catch(() => {});
+    return { ...cache.value, cached: true, stale: true };
+  }
+  const pending = collect(ctx, settings, folds, foldCache).then((value) => {
     cache.value = value;
     cache.at = Date.now();
     return { ...value, cached: false };
@@ -123,7 +238,7 @@ async function readAggregate(ctx, settings, cache, folds, refresh) {
  *  - `models`   per-model totals so the page can attribute spend
  *  - `today`    the current day plus yesterday, for the headline comparison
  */
-async function collect(ctx, settings, folds) {
+async function collect(ctx, settings, folds, foldCache) {
   const snapshots = await ctx.sessionPersistence.list();
   // Deterministic order: the same duplicated call always lands in the same
   // session row, so the per-session table does not shuffle between refreshes.
@@ -148,15 +263,33 @@ async function collect(ctx, settings, folds) {
         foldsForRun[index] = cached.fold;
         continue;
       }
+      // Before reading the log, try the on-disk fold from the previous run:
+      // same revision means the log is unchanged, so the file read is skipped.
+      if (foldCache !== undefined) {
+        const persisted = await foldCache.get(id, snapshot.revision);
+        if (persisted !== undefined) {
+          const fold = { ...persisted, id };
+          folds.set(id, { revision: snapshot.revision, fold });
+          foldsForRun[index] = fold;
+          continue;
+        }
+      }
       const fold = await foldSession(ctx, snapshot);
       foldsForRun[index] = fold;
       if (fold !== undefined) folds.set(id, { revision: snapshot.revision, fold });
+      if (foldCache !== undefined) await foldCache.put(id, snapshot.revision, fold);
     }
   };
   await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, ordered.length) }, worker));
 
   // Drop folds of sessions that are gone, so the map cannot grow forever.
-  for (const id of [...folds.keys()]) if (!live.has(id)) folds.delete(id);
+  for (const id of [...folds.keys()]) {
+    if (!live.has(id)) {
+      folds.delete(id);
+      if (foldCache !== undefined) await foldCache.put(id, undefined, undefined);
+    }
+  }
+  if (foldCache !== undefined) await foldCache.flush();
 
   // Phase 1: one row per live session, with that session's per-day counters.
   const kept = [];

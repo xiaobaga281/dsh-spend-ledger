@@ -1,3 +1,10 @@
+# dsh-spend-ledger — dsh bundle patch.
+#
+# One row: this package's own Host half. Mounting it is what makes the package
+# discoverable by the client-module scanner (`dsh.client` is read from the
+# manifest of the package a Loader row mounts), so the browser half — the
+# sidebar balance/peak row and the Settings "Spend" page — is served with it.
+
 - insert:
-    - id: token-spend
-      name: '@local/dsh-token-spend'
+    - id: spend-ledger
+      name: 'dsh-spend-ledger'
