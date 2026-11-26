@@ -1,8 +1,8 @@
 {
   "name": "dsh-spend-ledger",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "displayName": "花费",
-  "description": "Token spend ledger settings page plus a sidebar footer row with the DeepSeek account balance and the official peak/off-peak state (24-hour strip and price bars): daily all-in token usage heatmap, cache efficiency, usage composition, and per-day session detail. Duplicated model calls are merged by message id, and a durable day ledger keeps recorded usage after a session is deleted.",
+  "description": "Token spend ledger settings page plus a sidebar footer row with the DeepSeek account balance and the official peak/off-peak state (24-hour strip and price table): daily all-in token usage heatmap, cache efficiency, usage composition, and per-day session detail. Duplicated model calls are merged by message id, and a durable day ledger keeps recorded usage after a session is deleted.",
   "type": "module",
   "icon": "./icon.svg",
   "exports": {

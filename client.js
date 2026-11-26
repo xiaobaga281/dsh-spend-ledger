@@ -250,11 +250,28 @@ window.__ModuleLoader__.load({
 .ts-weekdays { display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: 4px; font-size: 10px; color: var(--dsw-alias-label-tertiary); align-items: center; }
 .ts-grid { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .ts-col { display: grid; grid-template-rows: repeat(7, auto); gap: 4px; }
-.ts-cell { width: 100%; aspect-ratio: 1 / 1; border-radius: 7px; border: 1px solid transparent; padding: 0; cursor: pointer; transition: transform 140ms cubic-bezier(0.25, 0.1, 0.25, 1), box-shadow 140ms ease, filter 140ms ease; will-change: transform; }
+.ts-cell { position: relative; color: var(--dsw-alias-label-primary); width: 100%; aspect-ratio: 1 / 1; border-radius: 7px; border: 1px solid transparent; padding: 0; cursor: pointer; transition: transform 140ms cubic-bezier(0.25, 0.1, 0.25, 1), box-shadow 140ms ease, filter 140ms ease; will-change: transform; }
 .ts-cell:hover:not(:disabled) { transform: translateY(-1px) scale(1.05); filter: brightness(1.08); z-index: 2; }
 .ts-cell:active:not(:disabled) { transform: translateY(0) scale(0.97); }
 .ts-cell:disabled { cursor: default; }
-.ts-cell-selected { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+/* 选中不套外框：outline 画在色块外面，自带一套矩形圆角，和色块自己的 7px 圆角
+   对不齐，于是读起来像"斜贴了一个相框"，还把这一格的量级切断了。
+   改成贴着色块自己的圆角画一圈内描边：形状不变，只是这一格的边界更清楚。
+   颜色用 currentColor，跟随主题，浅色主题下也不会变成一圈看不见的白线。 */
+.ts-cell-selected { outline: none; }
+.ts-cell-selected::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  opacity: 0.88;
+  pointer-events: none;
+}
+.ts-cell-selected:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
+  opacity: 1;
+}
 /* Matte nylon-blue: depth comes from restrained edges and shadows, without a gloss layer over every tile. */
 /* Hover readout: replaces the unthemeable native title tooltip. JS places it
    below the hovered cell and moves it above / clamps it when an edge would clip
@@ -390,16 +407,25 @@ window.__ModuleLoader__.load({
 .tsb-railText { font-size: 9.5px; color: var(--dsw-alias-label-secondary); }
 .tsb-error { font-size: 10px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); word-break: break-word; }
 
-/* 24 小时峰谷格子图：每小时一格，高峰红、其余绿，当前小时加亮边。
+/* 24 小时峰谷格子图：每小时一格，高峰红、其余绿。
    用网格排版而不是一根连续长条——格子位置由布局决定，不依赖像素取整，
-   所以对齐天生是齐的，也不会有色块交界的混合像素。 */
+   所以对齐天生是齐的，也不会有色块交界的混合像素。
+   「此刻」不画框：7–9px 高的格子上，任何描边都会吃掉自己的圆角、挨到邻格，
+   整条就多出一个突兀的方框，红绿的形状还被切断。改成一个圆点落在条下方，
+   正对着当前这一格，同时那一格比其余亮一档——指示清楚，形状不变。 */
 .ts-tl { position: relative; width: 100%; padding-top: 3px; }
 .ts-tl-cells { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 1px; height: 9px; }
 .ts-tl-compact .ts-tl-cells { height: 7px; }
-.ts-tl-cell { border-radius: 1.5px; min-width: 0; }
+.ts-tl-cell { border-radius: 2px; min-width: 0; transition: filter 180ms ease; }
 .ts-tl-cell-off { background: var(--dsw-alias-state-success-primary); }
 .ts-tl-cell-peak { background: var(--dsw-alias-state-error-primary); }
-.ts-tl-cell-now { box-shadow: 0 0 0 1px var(--dsw-alias-label-primary); }
+/* 此刻：满色再提亮一档，靠对比被看见，不靠描边。 */
+.ts-tl-cell-now { filter: brightness(1.22) saturate(1.06); }
+/* 指示点：与格列同宽的网格，未选中的格子占位但不可见，点子居中于当前格。 */
+.ts-tl-marks { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 1px; height: 3px; margin-top: 2px; }
+.ts-tl-compact .ts-tl-marks { height: 2.5px; margin-top: 2px; }
+.ts-tl-mark { justify-self: center; align-self: center; width: 3px; height: 3px; border-radius: 50%; background: var(--dsw-alias-label-primary); }
+.ts-tl-compact .ts-tl-mark { width: 2.5px; height: 2.5px; }
 .ts-tl-hours { display: flex; justify-content: space-between; margin-top: 3px; font-size: 8.5px; line-height: 1.2; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .ts-bal-timeline { padding: 4px 20px 10px; }
 
@@ -672,7 +698,7 @@ window.__ModuleLoader__.load({
         || t('peakWindowsHint');
     }
 
-    /** 价条上的模型短名：`deepseek-` 与版本前缀都去掉，只留 flash / pro。 */
+    /** 价目表里的模型短名：`deepseek-` 与版本前缀都去掉，只留 flash / pro。 */
     function shortModel(id) {
       const name = typeof id === 'string' ? id : '';
       if (name.indexOf('deepseek-') !== 0) return name;
@@ -1373,9 +1399,10 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 24 小时峰谷格子图（今天，北京时间）：每小时一格，高峰红、其余绿，
-     * 当前小时加一圈亮边。用网格排版，格子位置由布局决定，
-     * 不依赖像素取整，所以对齐天生是齐的。
+     * 24 小时峰谷格子图（今天，北京时间）：每小时一格，高峰红、其余绿。
+     * 当前小时不描边——7–9px 的格子上描边会吃掉自己的圆角、挨到邻格，
+     * 整条读出多出一个方框；改为这一格提亮一档、条下正对它落一个圆点。
+     * 用网格排版，格子位置由布局决定，不依赖像素取整，所以对齐天生是齐的。
      */
     function PeakTimeline(props) {
       const t = props.t;
@@ -1401,6 +1428,9 @@ window.__ModuleLoader__.load({
       // 格子位置由布局决定，不依赖像素取整，所以不会有交界混色，看起来是齐的。
       const cells = hourCells(now);
       const nowHour = beijingParts(now).hour;
+      // 「此刻」不描边：当前格提亮一档，条下正对它落一个圆点。
+      // 整条始终是一条连续的进度带，不会多出一个打断形状的方框。
+      const classOf = (hour) => `ts-tl-cell ts-tl-cell-${cells[hour].kind}${hour === nowHour ? ' ts-tl-cell-now' : ''}`;
       return h('div', { className: `ts-tl${props.compact ? ' ts-tl-compact' : ''}` },
         h('div', {
           className: 'ts-tl-cells',
@@ -1411,8 +1441,15 @@ window.__ModuleLoader__.load({
         },
           ...cells.map((cell) => h('span', {
             key: cell.hour,
-            className: `ts-tl-cell ts-tl-cell-${cell.kind}${cell.hour === nowHour ? ' ts-tl-cell-now' : ''}`,
+            className: classOf(cell.hour),
             title: `${pad2(cell.hour)}:00 · ${cell.kind === 'peak' ? t('peak') : t('offPeak')}`,
+          })),
+        ),
+        h('div', { className: 'ts-tl-marks', 'aria-hidden': 'true' },
+          ...cells.map((cell) => h('span', {
+            key: cell.hour,
+            className: 'ts-tl-mark',
+            style: { visibility: cell.hour === nowHour ? 'visible' : 'hidden' },
           })),
         ),
         props.compact ? null : h('div', { className: 'ts-tl-hours' },
@@ -1822,7 +1859,7 @@ window.__ModuleLoader__.load({
             }]
           : []),
       ];
-      // 价格只给图：三条价条的长度就是价，精确数字在悬停浮窗里。
+      // 价格给数字：两模型 × 三项，当前时段那一侧加粗，另一侧淡显。
       return h('div', { className: 'ts-card' },
         h('div', { className: 'ts-bal-head' },
           h('div', null,
