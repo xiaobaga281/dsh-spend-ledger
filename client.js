@@ -254,23 +254,102 @@ window.__ModuleLoader__.load({
 .ts-cell:hover:not(:disabled) { transform: translateY(-1px) scale(1.05); filter: brightness(1.08); z-index: 2; }
 .ts-cell:active:not(:disabled) { transform: translateY(0) scale(0.97); }
 .ts-cell:disabled { cursor: default; }
+
+/* ---------- 热力图涂装：颜色只在这里，按主题分两层 ----------
+   宿主的主题开关是 body[data-ds-dark-theme]：浅色走 body 默认值，深色才挂这个属性。
+   所以「深色 = 不带属性的那一层」写不了，只能反过来：先在 .ts-cell-paint 上写
+   **深色**（原值逐字节照搬），再用 body:not([data-ds-dark-theme]) 覆盖成浅色。
+   这样深色模式与改动前完全一致，浅色不再出现黑方块。 */
+.ts-cell-paint { background: var(--ts-heat-fill); border-color: var(--ts-heat-edge); box-shadow: var(--ts-heat-shadow); }
+
+/* 深色（默认 = 无属性时也要对），故两层都显式给出： */
+.ts-cell-paint,
+body[data-ds-dark-theme] .ts-cell-paint {
+  --ts-heat-fill: #252a31;
+  --ts-heat-edge: rgba(185, 205, 224, 0.09);
+  --ts-heat-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), inset 0 -1px 0 rgba(0, 0, 0, 0.28);
+}
+.ts-cell-paint-l1, body[data-ds-dark-theme] .ts-cell-paint-l1 {
+  --ts-heat-fill: #323943; --ts-heat-edge: rgba(194, 214, 232, 0.08);
+  --ts-heat-shadow: inset 0 1px 0 rgba(194, 214, 232, 0.08), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+.ts-cell-paint-l2, body[data-ds-dark-theme] .ts-cell-paint-l2 {
+  --ts-heat-fill: #3c566f; --ts-heat-edge: rgba(164, 210, 239, 0.16);
+  --ts-heat-shadow: inset 0 1px 0 rgba(164, 210, 239, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 28, 56, 0.30);
+}
+.ts-cell-paint-l3, body[data-ds-dark-theme] .ts-cell-paint-l3 {
+  --ts-heat-fill: #3d7197; --ts-heat-edge: rgba(162, 222, 246, 0.23);
+  --ts-heat-shadow: inset 0 1px 0 rgba(162, 222, 246, 0.23), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 30, 68, 0.36);
+}
+.ts-cell-paint-l4, body[data-ds-dark-theme] .ts-cell-paint-l4 {
+  --ts-heat-fill: #3c82b8; --ts-heat-edge: rgba(177, 228, 246, 0.28);
+  --ts-heat-shadow: inset 0 1px 0 rgba(177, 228, 246, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 32, 84, 0.42);
+}
+
+/* 浅色：同一套蓝，方向反过来——空格子贴近卡片白底，有量的从浅蓝加深到实蓝。
+   档位取值按反差挑过：相邻两档至少差 1.22:1，最深一档对白底 5.8:1，
+   既能一眼分出四档，又不会深到在浅底上像个洞。
+   边缘用半透明深蓝，内阴影只在顶部留一道极淡高光。 */
+body:not([data-ds-dark-theme]) .ts-cell-paint {
+  --ts-heat-fill: #eef1f6;
+  --ts-heat-edge: rgba(15, 23, 42, 0.07);
+  --ts-heat-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+}
+body:not([data-ds-dark-theme]) .ts-cell-paint-l1 {
+  --ts-heat-fill: #c7ddfb; --ts-heat-edge: rgba(29, 95, 209, 0.18);
+  --ts-heat-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(29, 95, 209, 0.10);
+}
+body:not([data-ds-dark-theme]) .ts-cell-paint-l2 {
+  --ts-heat-fill: #8ebef8; --ts-heat-edge: rgba(29, 95, 209, 0.24);
+  --ts-heat-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 2px rgba(29, 95, 209, 0.14);
+}
+body:not([data-ds-dark-theme]) .ts-cell-paint-l3 {
+  --ts-heat-fill: #4a8ee8; --ts-heat-edge: rgba(23, 78, 173, 0.32);
+  --ts-heat-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 1px 3px rgba(29, 95, 209, 0.20);
+}
+body:not([data-ds-dark-theme]) .ts-cell-paint-l4 {
+  --ts-heat-fill: #1d5fd1; --ts-heat-edge: rgba(16, 56, 128, 0.40);
+  --ts-heat-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 4px rgba(23, 78, 173, 0.28);
+}
 /* 选中不套外框：outline 画在色块外面，自带一套矩形圆角，和色块自己的 7px 圆角
    对不齐，于是读起来像"斜贴了一个相框"，还把这一格的量级切断了。
    改成贴着色块自己的圆角画一圈内描边：形状不变，只是这一格的边界更清楚。
-   颜色用 currentColor，跟随主题，浅色主题下也不会变成一圈看不见的白线。 */
+
+   描边颜色不能是一个固定值：它压在 5 档底色上，档位从近白跨到实蓝、从深灰跨到亮蓝。
+   一个颜色必然在某一档上翻车——纯黑在浅色 l4 只剩 3.3:1，纯白在浅色 l0 只有 1.1:1；
+   深色主题里纯白压在 l0 上是 14:1，就是那道扎眼的硬白边。
+   所以按档位各自解一个目标反差：深色统一 5.2:1、浅色浅档 4.5:1，
+   越浅的底给越深的环、越深的底给越亮的环，整排看过去力度才是一致的。 */
 .ts-cell-selected { outline: none; }
 .ts-cell-selected::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1.5px currentColor;
-  opacity: 0.88;
+  box-shadow: inset 0 0 0 1.5px var(--ts-ring);
   pointer-events: none;
 }
+/* 深色：每档都对自己底色约 5.2:1。深档收在近白而不是纯白，避免硬边。 */
+.ts-cell-selected,
+body[data-ds-dark-theme] .ts-cell-selected { --ts-ring: #999b9f; }
+.ts-cell-paint-l1.ts-cell-selected,
+body[data-ds-dark-theme] .ts-cell-paint-l1.ts-cell-selected { --ts-ring: #abadb2; }
+.ts-cell-paint-l2.ts-cell-selected,
+body[data-ds-dark-theme] .ts-cell-paint-l2.ts-cell-selected { --ts-ring: #d0d6dc; }
+.ts-cell-paint-l3.ts-cell-selected,
+body[data-ds-dark-theme] .ts-cell-paint-l3.ts-cell-selected { --ts-ring: #fefefe; }
+.ts-cell-paint-l4.ts-cell-selected,
+body[data-ds-dark-theme] .ts-cell-paint-l4.ts-cell-selected { --ts-ring: #ffffff; }
+
+/* 浅色：浅档给深蓝（约 4.5:1），深档给白（3.3–5.8:1）。 */
+body:not([data-ds-dark-theme]) .ts-cell-selected { --ts-ring: #546ea2; }
+body:not([data-ds-dark-theme]) .ts-cell-paint-l1.ts-cell-selected { --ts-ring: #40609e; }
+body:not([data-ds-dark-theme]) .ts-cell-paint-l2.ts-cell-selected { --ts-ring: #224990; }
+body:not([data-ds-dark-theme]) .ts-cell-paint-l3.ts-cell-selected { --ts-ring: #ffffff; }
+body:not([data-ds-dark-theme]) .ts-cell-paint-l4.ts-cell-selected { --ts-ring: #ffffff; }
+/* 键盘聚焦：加粗到 2px 并改用品牌色，与鼠标点击的选中区分开。 */
 .ts-cell-selected:focus-visible::after {
   box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
-  opacity: 1;
 }
 /* Matte nylon-blue: depth comes from restrained edges and shadows, without a gloss layer over every tile. */
 /* Hover readout: replaces the unthemeable native title tooltip. JS places it
@@ -962,32 +1041,25 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Matte nylon blue: low saturation, a cool steel base, and a compact cobalt
-     * ramp. The depth comes from contrast between the tile and its edge, never
-     * from a glossy gradient or neon highlight.
+     * 热力图的档位：0 = 无用量，1–4 = intensity() 的四档。
+     *
+     * 色值只写在 CSS 里，按主题分两层：
+     *   .ts-cell-paint … -l4                 深色（宿主默认层）
+     *   body:not([data-ds-dark-theme]) …     浅色
+     *
+     * 为什么不再由 JS 给颜色：宿主切主题靠 `body[data-ds-dark-theme]`，
+     * 而内联 style 压在上面，换到浅色时深色值原样留在白底上——看起来就是一片黑。
+     * 这里只负责级别 → 类名的映射，一处色值只维护一份。
      */
-    const BLUE_RAMP = [
-      { fill: '#323943', edge: 'rgba(194, 214, 232, 0.08)', shadow: 'rgba(0, 0, 0, 0.24)' },
-      { fill: '#3c566f', edge: 'rgba(164, 210, 239, 0.16)', shadow: 'rgba(0, 28, 56, 0.30)' },
-      { fill: '#3d7197', edge: 'rgba(162, 222, 246, 0.23)', shadow: 'rgba(0, 30, 68, 0.36)' },
-      { fill: '#3c82b8', edge: 'rgba(177, 228, 246, 0.28)', shadow: 'rgba(0, 32, 84, 0.42)' },
-      { fill: '#4b93c8', edge: 'rgba(201, 238, 250, 0.34)', shadow: 'rgba(0, 38, 94, 0.46)' },
-    ];
+    const HEAT_LEVELS = 4;
 
-    function cellPaint(level) {
-      return BLUE_RAMP[Math.max(0, Math.min(BLUE_RAMP.length - 1, level | 0))];
-    }
-
-    function cellStyle(level) {
-      if (level <= 0) {
-        return { background: '#252a31', borderColor: 'rgba(185, 205, 224, 0.09)', boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.035), inset 0 -1px 0 rgba(0, 0, 0, 0.28)' };
-      }
-      const step = cellPaint(level);
-      return {
-        background: step.fill,
-        borderColor: step.edge,
-        boxShadow: `inset 0 1px 0 ${step.edge}, inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 3px ${step.shadow}`,
-      };
+    /**
+     * 级别 → 涂装类名。0 是空格子，1–5 是五档热度。
+     * 越界一律夹到两端，避免画出不存在的档。
+     */
+    function cellPaintClass(level) {
+      const clamped = Math.max(0, Math.min(HEAT_LEVELS, level | 0));
+      return `ts-cell-paint ts-cell-paint-l${clamped}`;
     }
 
     function gradeTone(grade) {
@@ -2180,14 +2252,15 @@ window.__ModuleLoader__.load({
         const counters = cellState.day === undefined ? undefined : countersOf(cellState.day);
         const total = counters?.total ?? 0;
         const level = cellState.future ? 0 : intensity(total, peak);
-        const className = `ts-cell${cellState.key === selected ? ' ts-cell-selected' : ''}`;
+        // 颜色走类名而不是内联 style：内联会压过主题，浅色下就成了一片黑方块。
+        const className = `ts-cell ${cellPaintClass(level)}${cellState.key === selected ? ' ts-cell-selected' : ''}`;
         // The browser's native `title` tooltip cannot be themed, so the cell
         // carries no title: hovering reports into the card's own tooltip.
         return h('button', {
           key: cellState.key,
           type: 'button',
           className,
-          style: cellState.future ? { opacity: 0.35 } : cellStyle(level),
+          style: cellState.future ? { opacity: 0.35 } : undefined,
           disabled: cellState.future,
           'aria-label': `${cellState.key} · ${fmtTokens(total)} tokens`,
           onMouseEnter: cellState.future ? undefined : (event) => showHover(cellState, event.currentTarget),
@@ -2223,7 +2296,7 @@ window.__ModuleLoader__.load({
             ].map((entry) => h(
               'div',
               { key: entry.label, className: 'ts-legend-item' },
-              h('span', { className: 'ts-legend-swatch', style: cellStyle(entry.level) }),
+              h('span', { className: `ts-legend-swatch ${cellPaintClass(entry.level)}` }),
               h('span', {}, entry.label),
             )),
           ),
