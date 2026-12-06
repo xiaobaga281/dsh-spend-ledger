@@ -202,8 +202,7 @@ ok(spot.left, M, '贴左边时夹到左边距');
 spot = place({ left: 980, top: 300, width: 20, height: 20, bottom: 320, right: 1000 });
 ok(spot.left + box.width <= viewport.width - M, true, '贴右边时整块仍在可视区内');
 
-/* ---------------- 侧栏当前价一行 ---------------- */
-// priceLine 现在返回 React 元素数组，纯函数测试只验证它的数字来源：
+/* ---------------- 模型短名与价格字段 ---------------- */
 ok(api.PRICING.models[0].offPeak.miss, 1, 'flash 低谷·未命中');
 ok(api.PRICING.models[1].peak.out, 27, 'pro 高峰·输出');
 ok(api.shortModel('deepseek-v4-pro'), 'pro', 'pro 的短名不带版本号');
