@@ -1,6 +1,6 @@
 # 花费 · dsh-spend-ledger
 
-![花费 · dsh-spend-ledger 宣传图](https://raw.githubusercontent.com/xiaobaga281/dsh-spend-ledger/main/assets/promo.png)
+![花费 · dsh-spend-ledger 宣传图](https://cdn.jsdelivr.net/npm/dsh-spend-ledger@1.6.1/assets/promo.png)
 
 `npm i dsh-spend-ledger` · [GitHub](https://github.com/xiaobaga281/dsh-spend-ledger)
 
@@ -9,8 +9,9 @@
 > 如果这个插件帮到了你，欢迎去 [GitHub 仓库](https://github.com/xiaobaga281/dsh-spend-ledger) 点个 **Star** ⭐
 > 问题反馈 / 功能建议：**QQ 2121038621**
 
-## 最新版更新日志（v1.6.0）
+## 最新版更新日志（v1.6.1）
 
+- **宣传图修复**：宣传图随 npm 包一同发布并改走 jsDelivr CDN，npm 页面与 GitHub 均可正常显示。
 - **DSH 规格对齐**：设置侧栏「花费」的导航图标改由宿主官方图标槽位提供，不再注入或改写宿主界面；悬停提示由花费页自己托管，页面关闭即随同清理；月份标签、超时与出错提示跟随中英文切换；插件清单补齐 DSH 版本要求。
 - **动效更顺**：果冻拖拽按帧对齐跟手、松手带着当前速度无缝进入回弹；分段切换支持点击平滑滑行与拖拽拉伸吸附，刷新数字不再打断拖动；卡片边缘回弹用单个动画循环驱动。全部效果尊重系统「减少动态效果」。
 - **清理与文档**：删去旧导航图标脚本、废弃样式与动画、无用状态和过时注释；README 精简为功能、价格规则、安装配置与反馈入口。
