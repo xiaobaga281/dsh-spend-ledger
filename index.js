@@ -39,6 +39,8 @@ const READ_CONCURRENCY = 4;
 /** Give up on one unreadable/huge session rather than stalling the page. */
 const READ_TIMEOUT_MS = 25_000;
 const CACHE_TTL_MS = 30_000;
+/** SWR 后台折叠失败后的冷却：避免持久层短暂不可用时每个请求都立刻重跑全量折叠。 */
+const SWR_RETRY_BACKOFF_MS = 30_000;
 /**
  * Fold cache on disk, keyed by session revision. Without it the first open
  * after every app start re-reads every session log; with it only sessions
@@ -66,7 +68,7 @@ export function apply(ctx, config) {
   const folds = new Map();
   ctx.inject(['webServer', 'sessionPersistence'], (hctx) => {
     hctx.effect(() => {
-      const cache = { at: 0, pending: undefined, value: undefined };
+      const cache = { at: 0, pending: undefined, value: undefined, failedAt: 0 };
       const foldCache = createFoldCache(settings);
       // Keep the aggregate warm: an idle recompute now means an instant page
       // later. The Host has no document, so no visibility check — a hidden
@@ -103,6 +105,7 @@ export function apply(ctx, config) {
         clearInterval(intervalTimer);
         cache.value = undefined;
         cache.pending = undefined;
+        cache.failedAt = 0;
         dispose();
       };
     }, 'dsh-spend-ledger: usage route');
@@ -183,6 +186,19 @@ function createFoldCache(settings) {
       disk.set(id, { revision, fold });
       dirty = true;
     },
+    /**
+     * 与当前 live 会话集合对账：删掉磁盘缓存里已经消失的条目并标脏，交给
+     * 下一次 flush 落盘，避免只启动、没打开花费页时幽灵条目一直占着文件。
+     */
+    async prune(live) {
+      await ensureLoaded();
+      for (const id of [...disk.keys()]) {
+        if (!live.has(id)) {
+          disk.delete(id);
+          dirty = true;
+        }
+      }
+    },
     /** Flush pending changes; awaited nowhere on the hot path. */
     async flush() {
       if (!dirty) return;
@@ -208,26 +224,37 @@ async function readAggregate(ctx, settings, cache, folds, refresh, foldCache) {
   if (!refresh && cache.value !== undefined && now - cache.at < settings.cacheTtlMs) {
     return { ...cache.value, cached: true };
   }
-  if (!refresh && cache.pending !== undefined) return cache.pending;
+  // 发起一次全量折叠并占住 pending 槽；SWR 后台重算与显式 refresh=1 共用它，
+  // 所以任意时刻最多只有一次全量折叠在跑。
+  const launch = () => {
+    const pending = collect(ctx, settings, folds, foldCache).then((value) => {
+      cache.value = value;
+      cache.at = Date.now();
+      cache.failedAt = 0;
+      return { ...value, cached: false };
+    }, (error) => {
+      // 失败不更新 cache.at，只记录时间，作为 SWR 自动重算的退避依据。
+      cache.failedAt = Date.now();
+      throw error;
+    }).finally(() => {
+      if (cache.pending === pending) cache.pending = undefined;
+    });
+    cache.pending = pending;
+    return pending;
+  };
   // Stale-while-revalidate: an expired cache answers immediately (flagged
   // `stale`) while the fresh fold runs in the background, so reopening the
   // page never waits for a full re-read.
   if (!refresh && cache.value !== undefined) {
-    void collect(ctx, settings, folds, foldCache).then((value) => {
-      cache.value = value;
-      cache.at = Date.now();
-    }).catch(() => {});
+    // 已有折叠在跑就复用它，不排队等第二次；这次请求照旧立刻拿旧值。
+    // 后台失败后 30 秒内不再自动触发；显式 refresh=1 不受这个退避限制。
+    if (cache.pending === undefined && now - cache.failedAt >= SWR_RETRY_BACKOFF_MS) {
+      void launch().catch(() => {});
+    }
     return { ...cache.value, cached: true, stale: true };
   }
-  const pending = collect(ctx, settings, folds, foldCache).then((value) => {
-    cache.value = value;
-    cache.at = Date.now();
-    return { ...value, cached: false };
-  }).finally(() => {
-    if (cache.pending === pending) cache.pending = undefined;
-  });
-  cache.pending = pending;
-  return pending;
+  if (cache.pending !== undefined) return cache.pending;
+  return launch();
 }
 
 /**
@@ -247,7 +274,9 @@ async function collect(ctx, settings, folds, foldCache) {
     return created !== 0 ? created : String(a.header.id).localeCompare(String(b.header.id));
   });
 
-  const live = new Set();
+  const live = new Set(ordered.map((snapshot) => snapshot.header.id));
+  // 载入磁盘缓存后先按当前 live 集裁剪一次，已消失会话的条目不再留在盘上。
+  if (foldCache !== undefined) await foldCache.prune(live);
   const foldsForRun = new Array(ordered.length);
   let cursor = 0;
   const worker = async () => {
@@ -257,7 +286,6 @@ async function collect(ctx, settings, folds, foldCache) {
       if (index >= ordered.length) return;
       const snapshot = ordered[index];
       const id = snapshot.header.id;
-      live.add(id);
       const cached = folds.get(id);
       if (cached !== undefined && cached.revision === snapshot.revision) {
         foldsForRun[index] = cached.fold;
@@ -356,15 +384,24 @@ async function collect(ctx, settings, folds, foldCache) {
       merged.set(date, bucket);
     }
   }
-  const retained = new Set();
+  // 旧账补回来的条目只有不在 live 会话集合里的才算「真正已删除」：活跃会话
+  // 读失败或被截断时也会补旧账，但它仍然存在，不能计入 deleted。删除标记
+  // 按「日期 + 会话」记录，否则同一 sid 在其他日期的活跃行会被误标为删除。
+  const deletedByDay = new Map();
+  const deletedIds = new Set();
   if (settings.retainDeleted !== false) {
     for (const [date, entry] of Object.entries(previous.days ?? {})) {
       const bucket = merged.get(date) ?? new Map();
+      const deleted = new Set();
       for (const [sid, sessions] of Object.entries(entry?.sessions ?? {})) {
         if (bucket.has(sid)) continue;
         bucket.set(sid, sessions);
-        retained.add(sid);
+        if (!live.has(sid)) {
+          deleted.add(sid);
+          deletedIds.add(sid);
+        }
       }
+      if (deleted.size > 0) deletedByDay.set(date, deleted);
       merged.set(date, bucket);
     }
   }
@@ -378,6 +415,7 @@ async function collect(ctx, settings, folds, foldCache) {
 
   for (const [date, bucket] of merged) {
     const day = { date, ...emptyCounters(), sessionCount: bucket.size, models: new Map(), dayDeletedSessions: 0, dayDeletedTotal: 0 };
+    const deleted = deletedByDay.get(date);
     for (const [sid, entry] of bucket) {
       addCounters(day, entry.counters);
       addCounters(totals, entry.counters);
@@ -385,7 +423,7 @@ async function collect(ctx, settings, folds, foldCache) {
         addModelCounters(day.models, model, counters);
         addModelCounters(models, model, counters);
       }
-      if (retained.has(sid)) {
+      if (deleted !== undefined && deleted.has(sid)) {
         day.dayDeletedSessions += 1;
         day.dayDeletedTotal += entry.counters.total;
         retainedTotal += entry.counters.total;
@@ -414,7 +452,7 @@ async function collect(ctx, settings, folds, foldCache) {
 
   return {
     generatedAt: Date.now(),
-    budget: resolveBudget(settings, dayList, todayBucket?.total ?? 0),
+    budget: resolveBudget(settings, dayList, todayBucket?.total ?? 0, todayKey),
     totals: finalizeCounters(totals),
     cacheHitRate: cacheHit(totals),
     days: dayList,
@@ -423,7 +461,9 @@ async function collect(ctx, settings, folds, foldCache) {
     sessionCount: kept.length,
     skipped,
     duplicates,
-    retainedDeleted: { sessions: retained.size, total: retainedTotal },
+    // 只统计真正消失的会话：sessions 是去重后的会话 id 数，total 是这些
+    // id 在所有日期上的用量之和（按 session-day 累加）。
+    retainedDeleted: { sessions: deletedIds.size, total: retainedTotal },
     today: {
       date: todayKey,
       total: todayBucket?.total ?? 0,
@@ -486,6 +526,9 @@ async function loadLedger(settings) {
   }
 }
 
+/** 每个插件实例上一次成功写入的 days 指纹；重新 apply 或进程重启后为空，首次仍照常写盘。 */
+const ledgerFingerprints = new WeakMap();
+
 /** Write the ledger atomically: a torn write must never erase recorded usage. */
 async function saveLedger(settings, merged) {
   const days = {};
@@ -494,13 +537,18 @@ async function saveLedger(settings, merged) {
     for (const [sid, entry] of bucket) sessions[sid] = entry;
     days[date] = { sessions };
   }
-  const payload = { version: LEDGER_VERSION, updatedAt: Date.now(), days };
   const file = ledgerFile(settings);
+  const daysJson = JSON.stringify(days);
+  // updatedAt 只是诊断字段，不参与比较；days 完全一致就跳过这次空写。
+  const previous = ledgerFingerprints.get(settings);
+  if (previous?.file === file && previous.daysJson === daysJson) return;
+  const payload = { version: LEDGER_VERSION, updatedAt: Date.now(), days };
   const temporary = `${file}.${process.pid}.tmp`;
   try {
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(temporary, JSON.stringify(payload), 'utf8');
     await fs.rename(temporary, file);
+    ledgerFingerprints.set(settings, { file, daysJson });
   } catch {
     // A read-only home or a locked file must not break the page; the next
     // refresh retries and the in-process folds still answer the request.
@@ -641,21 +689,33 @@ async function readEvents(ctx, id) {
 
 /**
  * Budget is a daily one: `used` is today's all-in usage, so the bar answers
- * "how much of a normal day have I spent". An explicit `budgetTokens` wins;
- * otherwise it is derived from the busiest day.
+ * "how much of a normal day have I spent". An explicit `budgetTokens` wins.
+ *
+ * The derived budget deliberately does NOT use the all-time peak: a peak × 1.25
+ * denominator can never be reached again (today can never exceed the historical
+ * maximum), so the bar would sit under 80% forever and quietly hide overspend.
+ * Instead it targets a "busy but ordinary" day — the 90th percentile of the last
+ * two weeks, today excluded — so roughly one day in ten reads above 100% and the
+ * number stays meaningful as usage changes. Too little history falls back to the
+ * old peak-based rule, which is only ever used for the first few days.
  */
-function resolveBudget(settings, days, usedToday) {
+function resolveBudget(settings, days, usedToday, todayKey) {
   const configured = Number(settings.budgetTokens);
   if (Number.isFinite(configured) && configured > 0) {
     return { tokens: configured, source: 'config', used: usedToday };
   }
-  let peak = 0;
-  for (const day of days) if (day.total > peak) peak = day.total;
-  if (peak <= 0) return { tokens: 0, source: 'auto', used: usedToday };
-  const target = peak * 1.25;
+  // Today is incomplete and would otherwise define its own denominator.
+  const history = days.filter((day) => day.date !== todayKey && day.total > 0);
+  if (history.length === 0) return { tokens: 0, source: 'auto', used: usedToday };
+  const recent = history.slice(-14).map((day) => day.total).sort((a, b) => a - b);
+  const peak = recent[recent.length - 1];
+  const target = recent.length >= 3
+    ? recent[Math.min(recent.length - 1, Math.floor(recent.length * 0.9))]
+    : peak * 1.25;
   const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(target)) - 1);
   let tokens = Math.ceil(target / magnitude) * magnitude;
-  if (tokens <= peak) tokens = peak * 2;
+  // A budget at or below every observed day would read as permanent overspend.
+  if (tokens <= 0) tokens = magnitude;
   return { tokens, source: 'auto', used: usedToday };
 }
 

@@ -56,6 +56,19 @@ try {
   await fs.writeFile(settings.foldCachePath, '{broken', 'utf8');
   const cache4 = api.createFoldCache(settings);
   ok(await cache4.get('s1', 'r1'), undefined, '坏文件不炸，按无缓存处理');
+
+  // 幽灵条目清理：磁盘上有 s1/s2，live 只有 s1，prune 后 s2 必须消失并落盘
+  const cache5 = api.createFoldCache(settings);
+  await cache5.put('s1', 'r1', fold);
+  await cache5.put('s2', 'r1', fold);
+  await cache5.flush();
+  const cache6 = api.createFoldCache(settings);
+  await cache6.prune(new Set(['s1']));
+  await cache6.flush();
+  ok(await cache6.get('s1', 'r1'), fold, 'prune 保留 live 会话');
+  ok(await cache6.get('s2', 'r1'), undefined, 'prune 删掉已消失会话');
+  const cache7 = api.createFoldCache(settings);
+  ok(await cache7.get('s2', 'r1'), undefined, 'prune 结果已落盘');
 } finally {
   await fs.rm(home, { recursive: true, force: true }).catch(() => {});
 }

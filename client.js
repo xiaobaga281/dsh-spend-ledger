@@ -2,9 +2,16 @@ window.__ModuleLoader__.load({
   id: 'dsh-spend-ledger',
   factory(require) {
     const React = require('react');
+    const ReactDOM = require('react-dom');
     const h = React.createElement;
     const PLUGIN_ID = 'dsh-spend-ledger';
     const NS = 'dsh-spend-ledger';
+    /** 单次 Host 请求的超时时间：路由挂住时不能让页面一直停在加载态。 */
+    const REQUEST_TIMEOUT_MS = 30_000;
+    /** Host 返回 stale 后等后台重算结果的延迟；只补取一次普通 summary，不再追打 refresh=1。 */
+    const STALE_RETRY_MS = 1_500;
+    /** 页面重新可见或获得焦点时，距上次成功加载超过该阈值才静默重取。 */
+    const PAGE_REFRESH_MS = 60_000;
 
     const dicts = {
       zh: {
@@ -16,6 +23,7 @@ window.__ModuleLoader__.load({
         vsYesterday: '较昨日',
         yesterdayNone: '昨日无记录',
         composition: '用量构成',
+        compositionGap: '总量 {total}，四类合计 {parts}，差额 {diff}',
         share: '占比',
         trend: '最近 14 天',
         merged: '已按消息 ID 合并 {n} 条重复记录',
@@ -43,14 +51,15 @@ window.__ModuleLoader__.load({
         session: '会话',
         dayTotal: '当天',
         model: '模型',
+        modelOthers: '其他 {n} 个模型',
         empty: '还没有可统计的用量记录，开始一次对话即可。',
         loading: '正在统计本机的会话日志…',
         loadFailed: '加载失败：',
         refresh: '刷新',
         sessions: '{n} 个会话',
         skipped: '（{n} 个会话日志无法读取，已跳过）',
-        lastUpdated: '更新于 {time}',
-        revalidating: '显示的是缓存，后台更新中…（更新于 {time}）',
+        refreshOk: '刷新成功',
+        refreshFail: '刷新失败',
         noUsageThatDay: '当天没有用量记录',
         weekdayMon: '一',
         weekdayWed: '三',
@@ -85,6 +94,11 @@ window.__ModuleLoader__.load({
         lowBalanceTopUp: '充值',
         lowBalanceDismiss: '知道了',
         lowSettingsTitle: '低余额提醒与充值',
+        effectsTitle: '界面效果',
+        effectsDrag: '按钮拖拽形变',
+        effectsDragHint: '拖动刷新与设置按钮时按方向拉伸',
+        effectsPress: '卡片按压倾斜',
+        effectsPressHint: '鼠标压到卡片角落时那一角向内沉',
         lowThresholdLabel: '最低余额',
         lowThresholdHint: '余额低于此值时提醒；0 关闭',
         lowThresholdOff: '关闭',
@@ -98,14 +112,15 @@ window.__ModuleLoader__.load({
         priceTitle: '官方价格',
         priceUnit: '元 / 百万 tokens',
         priceModel: '模型',
-        priceHit: '输入·命中',
-        priceMiss: '输入·未命中',
         priceOutput: '输出',
-        priceSource: '官方价 {date}',
-        holidayUncovered: '节假日表未覆盖当前年份',
         accountTitle: '账户',
         dailyBudget: '日预算',
         budgetUsed: '已用 {pct}',
+        budgetAuto: '推算',
+        budgetAutoHint: '按最近 14 天用量的九成位估算，向上取整',
+        monthLabel: '{m}月',
+        renderFailed: '花费页渲染失败：{msg}',
+        timeoutError: '请求超时（{s} 秒），请稍后重试',
         trendAvg: '日均 {tokens}',
         metricTotal: '总用量',
         metricOutput: '输出',
@@ -115,7 +130,6 @@ window.__ModuleLoader__.load({
         lowAlertOn: '低于 ¥{n} 提醒',
         lowAlertOff: '未开启',
         peakPeriodLabel: '当前时段',
-        refreshingShort: '后台更新中…',
         todayCallsCount: '今日 {n} 次请求',
         priceHitShort: '命中',
         priceMissShort: '未命中',
@@ -131,6 +145,7 @@ window.__ModuleLoader__.load({
         vsYesterday: 'vs yesterday',
         yesterdayNone: 'nothing yesterday',
         composition: 'Composition',
+        compositionGap: 'total {total}, four parts {parts}, difference {diff}',
         share: 'share',
         trend: 'Last 14 days',
         merged: '{n} duplicate records merged by message id',
@@ -158,14 +173,15 @@ window.__ModuleLoader__.load({
         session: 'Session',
         dayTotal: 'That day',
         model: 'Model',
+        modelOthers: 'Other {n} models',
         empty: 'No usage recorded yet — start a conversation first.',
         loading: 'Folding local session logs…',
         loadFailed: 'Failed to load: ',
         refresh: 'Refresh',
         sessions: '{n} sessions',
         skipped: ' ({n} unreadable session logs skipped)',
-        lastUpdated: 'updated {time}',
-        revalidating: 'showing cached data, refreshing in background… (updated {time})',
+        refreshOk: 'Refreshed',
+        refreshFail: 'Refresh failed',
         noUsageThatDay: 'No usage recorded that day',
         weekdayMon: 'Mon',
         weekdayWed: 'Wed',
@@ -200,6 +216,11 @@ window.__ModuleLoader__.load({
         lowBalanceTopUp: 'Top up',
         lowBalanceDismiss: 'Got it',
         lowSettingsTitle: 'Low-balance reminder & top-up',
+        effectsTitle: 'Motion',
+        effectsDrag: 'Button drag stretch',
+        effectsDragHint: 'Stretch the refresh and settings buttons as you drag them',
+        effectsPress: 'Card press tilt',
+        effectsPressHint: 'The corner under the pointer sinks into the screen',
         lowThresholdLabel: 'Minimum balance',
         lowThresholdHint: 'Warn below this value; 0 turns it off',
         lowThresholdOff: 'off',
@@ -213,14 +234,15 @@ window.__ModuleLoader__.load({
         priceTitle: 'Official prices',
         priceUnit: 'CNY / 1M tokens',
         priceModel: 'Model',
-        priceHit: 'Input · hit',
-        priceMiss: 'Input · miss',
         priceOutput: 'Output',
-        priceSource: 'Official pricing {date}',
-        holidayUncovered: 'holiday table does not cover the current year',
         accountTitle: 'Account',
         dailyBudget: 'Daily budget',
         budgetUsed: '{pct} used',
+        budgetAuto: 'estimated',
+        budgetAutoHint: 'estimated from the 90th percentile of the last 14 days, rounded up',
+        monthLabel: '{m}',
+        renderFailed: 'Spend page failed to render: {msg}',
+        timeoutError: 'Request timed out after {s}s — please try again',
         trendAvg: 'Avg {tokens}/d',
         metricTotal: 'All',
         metricOutput: 'Output',
@@ -230,7 +252,6 @@ window.__ModuleLoader__.load({
         lowAlertOn: 'Below ¥{n}',
         lowAlertOff: 'Off',
         peakPeriodLabel: 'Current tariff',
-        refreshingShort: 'Refreshing…',
         todayCallsCount: '{n} requests today',
         priceHitShort: 'Hit',
         priceMissShort: 'Miss',
@@ -246,6 +267,27 @@ window.__ModuleLoader__.load({
      - 深色写在 .ts-page / body[data-ds-dark-theme] .ts-page
      - 浅色写在 body:not([data-ds-dark-theme]) .ts-page
    ========================================================================== */
+/*
+ * 浮层统一材质（漂在页面之上的三种浮层共用一套，靠 body 作用域继承，
+ * 因为 body 级 popover 不在 .ts-page 里）：
+ *   .tstip         顶层悬停浮窗（挂 body，Popover API）
+ *   .ts-tip        热力图格子悬停浮窗（页面内绝对定位）
+ *   .ts-settings-pop 右上角齿轮的设置浮层
+ * 三者都读这几个变量，改一处就全变。
+ */
+body,
+body[data-ds-dark-theme] {
+  --ts-float-bg: rgba(24, 26, 33, 0.93);
+  --ts-float-border: rgba(255, 255, 255, 0.14);
+  --ts-float-shadow: 0 14px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --ts-float-blur: blur(22px) saturate(180%);
+}
+body:not([data-ds-dark-theme]) {
+  --ts-float-bg: rgba(255, 255, 255, 0.96);
+  --ts-float-border: rgba(15, 23, 42, 0.11);
+  --ts-float-shadow: 0 14px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --ts-float-blur: blur(22px) saturate(180%);
+}
 .ts-page,
 body[data-ds-dark-theme] .ts-page {
   --ts-card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.058) 0%, rgba(255, 255, 255, 0.02) 100%), color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, #0b0c10);
@@ -282,9 +324,6 @@ body[data-ds-dark-theme] .ts-page {
   --ts-emblem-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(215, 223, 235, 0.86) 100%);
   --ts-emblem-fg: #1d222c;
   --ts-emblem-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 14px rgba(0, 0, 0, 0.32);
-  --ts-tip-bg: color-mix(in srgb, var(--dsw-alias-bg-overlay, #1b1d23) 90%, #0d0e12);
-  --ts-tip-border: rgba(255, 255, 255, 0.14);
-  --ts-tip-shadow: 0 14px 34px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   --ts-input-bg: rgba(255, 255, 255, 0.055);
   --ts-input-bg-focus: rgba(255, 255, 255, 0.085);
 }
@@ -324,9 +363,6 @@ body:not([data-ds-dark-theme]) .ts-page {
   --ts-emblem-bg: linear-gradient(145deg, #f5f7fb 0%, #e5eaf3 100%);
   --ts-emblem-fg: #1d2433;
   --ts-emblem-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 8px rgba(15, 23, 42, 0.08);
-  --ts-tip-bg: rgba(255, 255, 255, 0.94);
-  --ts-tip-border: rgba(15, 23, 42, 0.10);
-  --ts-tip-shadow: 0 12px 30px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
   --ts-input-bg: rgba(15, 23, 42, 0.036);
   --ts-input-bg-focus: #ffffff;
 }
@@ -336,10 +372,55 @@ body:not([data-ds-dark-theme]) .ts-page {
   to { transform: rotate(360deg); }
 }
 
-@keyframes ts-pulse-ring {
-  0% { box-shadow: var(--ts-card-sheen), var(--ts-card-shadow), 0 0 0 0 rgba(77, 163, 255, 0.45); }
-  65% { box-shadow: var(--ts-card-sheen), var(--ts-card-shadow), 0 0 0 4px rgba(77, 163, 255, 0.18); }
-  100% { box-shadow: var(--ts-card-sheen), var(--ts-card-shadow), 0 0 0 0 rgba(77, 163, 255, 0); }
+/* 翻页数字：旧字符向上推出、新字符从下方顶进，只有变化的那一位动。
+   位移是 115% 而不是 100%：字形墨迹比行盒高（34px 字号下墨迹 44px、行盒
+   39.44px），只挪 100% 会在窗口边缘留下一小截旧数字。 */
+@keyframes ts-flip-up {
+  from { transform: translateY(0); }
+  to { transform: translateY(-115%); }
+}
+@keyframes ts-flip-in {
+  from { transform: translateY(115%); }
+  to { transform: translateY(0); }
+}
+/*
+ * 浮层进/退场共用的一组动画：只动 opacity 与独立的 scale 属性，不碰 transform。
+ * 这样带 transform: translateX(-50%) 的浮层（.ts-tip）和普通浮层都能直接套用，
+ * 不会互相覆盖。时间都控制在 140–200ms：够看到「浮起」，又不拖沓。
+ */
+@keyframes ts-float-in {
+  from { opacity: 0; scale: 0.96; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes ts-float-out {
+  from { opacity: 1; scale: 1; }
+  to { opacity: 0; scale: 0.97; }
+}
+/* 行高写在容器上，静态字符与翻页窗口共用同一套行盒，基线才对得齐。
+   窗口不能加 padding：绝对定位的旧字符以 padding box 定位、新字符以 content box
+   定位，一旦有 padding 两者就会错开几十分之一 em。 */
+.ts-flip { display: inline-flex; align-items: baseline; font-variant-numeric: tabular-nums; line-height: 1.16; }
+.ts-flip-static { display: inline-block; }
+.ts-flip-cell {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+}
+.ts-flip-out,
+.ts-flip-in { display: block; }
+/* 新字符留在正常流里，窗口宽度由它决定；旧字符绝对定位盖在上面往上滑。
+   fill-mode 必须是 forwards：动画结束后旧字符要停在窗口外，否则它会弹回原位
+   永久盖住新数字。 */
+.ts-flip-in { animation: ts-flip-in 260ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+.ts-flip-out {
+  position: absolute;
+  inset: 0;
+  animation: ts-flip-up 260ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-flip-in, .ts-flip-out { animation: none; }
+  .ts-flip-out { display: none; }
+  .ts-flip-in { position: static; }
 }
 
 .ts-page {
@@ -376,7 +457,6 @@ body:not([data-ds-dark-theme]) .ts-page {
 .ts-model-track,
 .ts-model-fill,
 .ts-session-model,
-.ts-util-chip,
 .ts-low-silent,
 .ts-spinner,
 .ts-tl-cell,
@@ -408,14 +488,6 @@ body:not([data-ds-dark-theme]) .ts-page {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-}
-.ts-status {
-  font-size: 11.5px;
-  color: var(--dsw-alias-label-tertiary);
-  text-align: right;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .ts-status-banner {
   padding: 10px 14px;
@@ -473,10 +545,172 @@ body:not([data-ds-dark-theme]) .ts-page {
   background: var(--ts-pill-bg-hover);
   border-color: var(--ts-pill-active-border);
 }
-.ts-circle-btn:active:not(:disabled) { transform: scale(0.94); }
+/* 按下时的轻微内缩只在「没有在拖拽」时生效：拖拽期间形变由 .ts-jelly 接管，
+   否则 :active 的 scale(0.94) 特异性更高，会把果冻形变整个盖掉。 */
+.ts-circle-btn:not(.ts-jelly):active:not(:disabled) { transform: scale(0.94); }
 .ts-circle-btn:disabled { opacity: 0.4; cursor: default; }
 .ts-circle-btn svg { width: 15px; height: 15px; display: block; }
-.ts-circle-btn-spin svg { animation: ts-spin 0.85s linear infinite; }
+
+/*
+ * 刷新按钮的符号切换：三个图标层叠在同一个 15px 位置上。
+ * 非当前层的图标缩小并向回旋转（-72°），当前层放大到 1、转正；
+ * 透明度与 transform 同时过渡，读起来像「转着变成另一个符号」。
+ * 加载中只让 refresh 层的 svg 自旋（animation 挂在内层，和外层的过渡互不影响）。
+ */
+.ts-refresh-glyph { position: relative; display: block; width: 15px; height: 15px; }
+.ts-refresh-ico {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: rotate(-72deg) scale(0.45);
+  transition: opacity 180ms ease, transform 320ms cubic-bezier(0.34, 1.4, 0.64, 1);
+  pointer-events: none;
+}
+.ts-refresh-ico svg { width: 15px; height: 15px; display: block; }
+.ts-refresh-idle .ts-refresh-ico[data-ico='refresh'],
+.ts-refresh-loading .ts-refresh-ico[data-ico='refresh'],
+.ts-refresh-ok .ts-refresh-ico[data-ico='check'],
+.ts-refresh-fail .ts-refresh-ico[data-ico='cross'] {
+  opacity: 1;
+  transform: rotate(0deg) scale(1);
+}
+.ts-refresh-loading .ts-refresh-ico[data-ico='refresh'] svg {
+  animation: ts-spin 0.85s linear infinite;
+}
+.ts-refresh-ok { color: var(--ts-green); }
+.ts-refresh-fail { color: var(--ts-red); }
+/* 加载中保持图标清晰：默认 disabled 会把整颗按钮压到 40% 透明。 */
+.ts-refresh-btn:disabled { opacity: 0.92; cursor: progress; }
+@media (prefers-reduced-motion: reduce) {
+  .ts-refresh-ico { transition: none; }
+  .ts-refresh-loading .ts-refresh-ico[data-ico='refresh'] svg { animation: none; }
+}
+
+/*
+ * 拖拽时的果冻形变。
+ *
+ * 形变矩阵是「沿被拉方向拉伸 + 垂直方向压缩」，并且两者互为倒数
+ * （s⊥ = 1/s∥）——这是二维软体保持面积不变的条件，看起来才像有体积的胶体，
+ * 而不是随便缩放。方向任意，所以用 rotate(θ) scale(s∥,s⊥) rotate(-θ)：
+ * 先转到拉伸轴、缩放、再转回来，内容本身不歪。
+ *
+ * 位移与形变都走 transform，不触发布局；松手后的回弹由 JS 的阻尼弹簧逐帧
+ * 驱动（见 useJellyDrag），不用 CSS keyframes，这样能真正做欠阻尼振荡。
+ */
+.ts-circle-btn { transform-origin: 50% 50%; will-change: transform; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ts-circle-btn.ts-jelly { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ts-circle-btn.ts-jelly { transform: none !important; }
+}
+
+
+/* ---------- 工具栏设置浮层 ---------- */
+.ts-tool-anchor { position: relative; display: inline-flex; }
+.ts-circle-btn-on {
+  background: var(--ts-pill-active-bg);
+  border-color: var(--ts-pill-active-border);
+}
+.ts-settings-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: 268px;
+  padding: 14px 15px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--ts-float-border);
+  background: var(--ts-float-bg);
+  -webkit-backdrop-filter: var(--ts-float-blur);
+  backdrop-filter: var(--ts-float-blur);
+  box-shadow: var(--ts-float-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* 从齿轮正下方弹出：以右上角为原点缩放，配合淡入。 */
+  transform-origin: 100% 0;
+  animation: ts-float-in 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+/* 关闭时先挂这个类播退场，播完由父组件卸载。 */
+.ts-settings-pop.ts-float-leaving {
+  animation: ts-float-out 150ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-settings-pop, .ts-settings-pop.ts-float-leaving { animation: none; }
+}
+.ts-pop-section { display: flex; flex-direction: column; gap: 8px; }
+.ts-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+}
+.ts-pop-chip {
+  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ts-surface-subtle);
+  border: 1px solid var(--ts-divider);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ts-pop-chip-on {
+  color: var(--ts-amber);
+  background: var(--ts-amber-soft);
+  border-color: color-mix(in srgb, var(--ts-amber) 28%, transparent);
+}
+.ts-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ts-pop-row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ts-pop-label { font-size: 11.5px; color: var(--dsw-alias-label-primary); }
+.ts-pop-hint { font-size: 10px; color: var(--dsw-alias-label-tertiary); line-height: 1.4; }
+.ts-pop-note { font-size: 10px; color: var(--dsw-alias-label-tertiary); line-height: 1.5; }
+.ts-pop-sep { height: 1px; background: var(--ts-divider); margin: 2px 0; }
+
+/* 胶囊开关：轨道 + 滑块，开时染成品牌蓝 */
+.ts-toggle {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 21px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--ts-pill-border);
+  background: var(--ts-pill-bg);
+  cursor: pointer;
+  transition: background 170ms ease, border-color 170ms ease;
+}
+.ts-toggle-on {
+  background: color-mix(in srgb, var(--ts-blue) 66%, transparent);
+  border-color: color-mix(in srgb, var(--ts-blue) 76%, transparent);
+}
+.ts-toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
+  transition: transform 200ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.ts-toggle-on .ts-toggle-knob { transform: translateX(15px); }
+.ts-toggle:focus-visible { outline: 2px solid var(--ts-blue); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .ts-toggle-knob { transition: none; }
+}
 .ts-circle-dot {
   position: absolute;
   top: 5px;
@@ -490,6 +724,7 @@ body:not([data-ds-dark-theme]) .ts-page {
 
 /* ---------- Bento 毛玻璃圆角卡片 ---------- */
 .ts-card {
+  position: relative;
   border: 1px solid var(--ts-card-border);
   border-radius: 22px;
   background: var(--ts-card-bg);
@@ -499,10 +734,29 @@ body:not([data-ds-dark-theme]) .ts-page {
   overflow: hidden;
   transition: border-color 180ms ease;
 }
-.ts-card-pulse {
-  animation: ts-pulse-ring 1.1s ease-out;
+/*
+ * 卡片按压倾斜：指针压在哪一角，那一角就向屏幕里沉。
+ *
+ * --ts-tilt-x / --ts-tilt-y  由 JS 算好的 rotateX / rotateY 角度
+ * --ts-sink                  预乘好的缩放系数（scale(calc()) 在 Chromium 里
+ *                            解析不出来，会静默退化成单位矩阵）
+ *
+ * 用 perspective + rotateX/Y 做真 3D 倾斜，没有叠加任何光斑或渐变——观感来自
+ * 几何本身。transform-origin 取中心，压左上角时左上角后沉、右下角微翘。
+ * 只动 transform，不改尺寸，周围内容不会跳动。
+ */
+.ts-card.ts-card-pressed {
+  transform:
+    perspective(900px)
+    rotateX(var(--ts-tilt-x, 0deg))
+    rotateY(var(--ts-tilt-y, 0deg))
+    scale(var(--ts-sink, 1));
+  transition: transform 60ms linear;
+  will-change: transform;
 }
-
+@media (prefers-reduced-motion: reduce) {
+  .ts-card.ts-card-pressed { transform: none; }
+}
 /* ---------- Row 1: 非对称双列 Bento（左：今日与用量概览 / 右：账户与峰谷） ---------- */
 .ts-bento-top {
   display: grid;
@@ -899,15 +1153,66 @@ body:not([data-ds-dark-theme]) .ts-page {
 }
 
 .ts-seg {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   padding: 3px;
   border-radius: 999px;
   background: var(--ts-surface-subtle);
   border: 1px solid var(--ts-divider);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+/*
+ * 跟随式指示器：一个绝对定位的胶囊，位置和宽度由 JS 按当前选中项量出来写进
+ * --ts-seg-x / --ts-seg-w。拖动时它跟着指针走并按拖动方向拉伸（--ts-seg-scale），
+ * 松手吸附到最近一项。选中态不再由按钮背景表达，所以按钮自己保持透明。
+ */
+.ts-seg-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--ts-seg-w, 0px);
+  /*
+   * 位置和形变必须分成两个属性：
+   *   translate → 位置（点击时由 CSS 过渡滑行；拖拽时由 JS 逐帧写）
+   *   transform → 只有 scaleX（拖动与回弹时由 JS 逐帧写，不带过渡）
+   * 写在一起的话，JS 每帧改 scaleX 会让整条 transform 过渡重新开始，位移跟着抖。
+   */
+  translate: var(--ts-seg-x, 0px) 0;
+  transform: scaleX(var(--ts-seg-scale, 1));
+  transform-origin: 50% 50%;
+  border-radius: 999px;
+  background: var(--ts-pill-active-bg);
+  border: 1px solid var(--ts-pill-active-border);
+  box-shadow: var(--ts-pill-shadow);
+  pointer-events: none;
+  transition: none;
+  will-change: transform;
+}
+/*
+ * 点击切换（不是拖动）时给一段克制的滑行：轻微的过冲随后收住，
+ * 长度略长于触摸惯性，不抢内容本身的节奏。
+ */
+.ts-seg-glide .ts-seg-indicator {
+  transition:
+    translate 280ms cubic-bezier(0.32, 1.12, 0.36, 1),
+    width 280ms cubic-bezier(0.32, 1.12, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-seg-glide .ts-seg-indicator { transition: none; }
 }
 .ts-seg-btn {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: 24px;
   padding: 0 11px;
   border-radius: 999px;
@@ -918,16 +1223,11 @@ body:not([data-ds-dark-theme]) .ts-page {
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  white-space: nowrap;
+  transition: color 160ms ease;
 }
 .ts-seg-btn:hover { color: var(--dsw-alias-label-primary); }
-.ts-seg-btn-on {
-  background: var(--ts-pill-active-bg);
-  border-color: var(--ts-pill-active-border);
-  color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-  box-shadow: var(--ts-pill-shadow);
-}
+.ts-seg-btn-on { color: var(--dsw-alias-label-primary); font-weight: 600; }
 
 /* ---------- Row 3: 每日用量热力图 ---------- */
 .ts-heat-card { position: relative; }
@@ -969,7 +1269,6 @@ body:not([data-ds-dark-theme]) .ts-page {
   padding: 0;
   cursor: pointer;
   transition: transform 150ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 160ms ease, box-shadow 150ms ease, filter 160ms ease;
-  will-change: transform, opacity;
 }
 .ts-cell:hover:not(:disabled) {
   transform: translateY(-1px) scale(1.06);
@@ -1145,14 +1444,27 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
   width: 204px;
   padding: 10px 12px;
   border-radius: 14px;
-  border: 1px solid var(--ts-tip-border);
-  background: var(--ts-tip-bg);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  box-shadow: var(--ts-tip-shadow);
+  border: 1px solid var(--ts-float-border);
+  background: var(--ts-float-bg);
+  -webkit-backdrop-filter: var(--ts-float-blur);
+  backdrop-filter: var(--ts-float-blur);
+  box-shadow: var(--ts-float-shadow);
   pointer-events: none;
   transform: translateX(-50%);
   box-sizing: border-box;
+  /*
+   * 进场/退场动画：用独立的 scale + opacity，不动 transform（那被 translateX
+   * 用来居中）。挂载即播进场；卸载前会先挂上 ts-tip-leaving 播退场。
+   */
+  animation: ts-float-in 180ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  transform-origin: 50% 100%;
+}
+.ts-tip.ts-tip-leaving {
+  animation: ts-float-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-tip, .ts-tip.ts-tip-leaving { animation: none; }
 }
 .ts-tip::before, .ts-tip::after { content: none !important; display: none !important; }
 .ts-tip-head { font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
@@ -1322,55 +1634,6 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
 .ts-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
 .ts-num-muted { color: var(--dsw-alias-label-secondary); font-weight: 400; }
 
-/* ---------- Row 5: 底部双列实用卡（官方价格 + 低余额提醒） ---------- */
-.ts-bento-utility {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 12px;
-  align-items: stretch;
-}
-.ts-util-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 18px 22px 16px;
-  gap: 12px;
-}
-.ts-util-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ts-util-title {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-.ts-util-chip {
-  font-size: 11px;
-  color: var(--dsw-alias-label-secondary);
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--ts-surface-subtle);
-  border: 1px solid var(--ts-divider);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.ts-util-chip-on {
-  color: var(--ts-amber);
-  background: var(--ts-amber-soft);
-  border-color: color-mix(in srgb, var(--ts-amber) 28%, transparent);
-}
-.ts-util-foot {
-  padding-top: 10px;
-  border-top: 1px solid var(--ts-divider);
-  font-size: 10.5px;
-  color: var(--dsw-alias-label-tertiary);
-  line-height: 1.5;
-}
-
 /* 加载态卡片 */
 .ts-loading-card {
   display: flex;
@@ -1492,31 +1755,14 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
 .ts-tl-compact .ts-tl-mark { width: 2.5px; height: 2.5px; }
 .ts-tl-hours { display: flex; justify-content: space-between; margin-top: 2px; font-size: 9px; line-height: 1.2; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
-/* 官方价文字表：两模型两列，当前时段加粗，高峰列红字 */
-.ts-pt { display: flex; flex-direction: column; gap: 3px; }
-.ts-pt-row { display: grid; grid-template-columns: minmax(64px, 1fr) auto auto; gap: 12px; padding: 4px 0; font-size: 11.5px; font-variant-numeric: tabular-nums; align-items: baseline; }
-.ts-pt-row + .ts-pt-row { border-top: 1px solid var(--ts-divider); }
-.ts-pt-head { color: var(--dsw-alias-label-tertiary); font-size: 10.5px; padding-top: 0; padding-bottom: 5px; }
-.ts-pt-model { color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ts-pt-price { text-align: right; color: var(--dsw-alias-label-primary); white-space: nowrap; }
-.ts-pt-on { color: var(--dsw-alias-label-primary); font-weight: 650; }
-.ts-pt-on.is-peak { color: var(--dsw-alias-state-error-primary); }
-.ts-pt-muted { color: var(--dsw-alias-label-tertiary); }
-
-/* 全插件唯一的顶层 Popover 浮窗（深/浅双主题毛玻璃） */
+/* 全插件唯一的顶层 Popover 浮窗：材质统一读 --ts-float-*，这里只留内容色 */
 .tstip,
 body[data-ds-dark-theme] .tstip {
-  --tstip-bg: rgba(24, 26, 33, 0.93);
-  --tstip-border: rgba(255, 255, 255, 0.14);
-  --tstip-shadow: 0 14px 34px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   --tstip-div: rgba(255, 255, 255, 0.09);
   --tstip-off: #30d158;
   --tstip-peak: #ff453a;
 }
 body:not([data-ds-dark-theme]) .tstip {
-  --tstip-bg: rgba(255, 255, 255, 0.96);
-  --tstip-border: rgba(15, 23, 42, 0.11);
-  --tstip-shadow: 0 14px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96);
   --tstip-div: rgba(15, 23, 42, 0.08);
   --tstip-off: #24b83c;
   --tstip-peak: #e53935;
@@ -1529,14 +1775,33 @@ body:not([data-ds-dark-theme]) .tstip {
   max-width: 288px;
   z-index: 2147483000;
   border-radius: 14px;
-  box-shadow: var(--tstip-shadow);
+  border: 1px solid var(--ts-float-border);
+  background: var(--ts-float-bg);
+  box-shadow: var(--ts-float-shadow);
+  -webkit-backdrop-filter: var(--ts-float-blur);
+  backdrop-filter: var(--ts-float-blur);
   color: var(--dsw-alias-label-primary);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 11px;
   line-height: 1.45;
+  padding: 10px 13px;
   overflow: visible;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
+  /* 出现/消失：透明度 + 轻微上移。用独立的 translate，避免覆盖定位用的 style。 */
+  opacity: 0;
+  translate: 0 4px;
+  transition:
+    opacity 140ms ease,
+    translate 160ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: opacity, translate;
+}
+.tstip.tstip-open {
+  opacity: 1;
+  translate: 0 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tstip { transition: none; }
 }
 .tstip:popover-open { display: block; }
 .tstip::before, .tstip::after { content: none !important; display: none !important; }
@@ -1575,7 +1840,6 @@ body:not([data-ds-dark-theme]) .tstip {
 
 /* ---------- 响应式适配：优先按设置面板自身宽度（@container），兼顾窄窗兜底 ---------- */
 @container ts-page (max-width: 580px) {
-  .ts-bento-utility { grid-template-columns: minmax(0, 1fr); }
   .ts-hero-stat-val { font-size: 18px; }
   .ts-trend-figure { font-size: 21px; }
   .ts-trend-strip { gap: 14px; }
@@ -1595,17 +1859,6 @@ body:not([data-ds-dark-theme]) .tstip {
   .ts-hero-subgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 0; }
   .ts-hero-stat:nth-child(3) { padding-left: 0; border-left: 0; grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--ts-divider); }
 }
-@media (max-width: 660px) {
-  .ts-bento-top { grid-template-columns: minmax(0, 1fr); }
-  .ts-bento-utility { grid-template-columns: minmax(0, 1fr); }
-  .ts-trend-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 14px;
-  }
-  .ts-trend-center { grid-column: 1 / -1; order: 3; }
-  .ts-row { grid-template-columns: minmax(0, 1fr) 68px 54px; }
-  .ts-row-model { display: none; }
-}
 `;
 
     function apiUrl(routePath) {
@@ -1614,22 +1867,54 @@ body:not([data-ds-dark-theme]) .tstip {
       return new URL(relative, document.baseURI).pathname;
     }
 
-    async function getJson(routePath) {
-      const response = await fetch(apiUrl(routePath), { cache: 'no-store' });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || !body) throw new Error(body?.error ?? `HTTP ${response.status}`);
-      if (body.ok !== true) throw new Error(body?.error ?? 'request-failed');
-      return body;
+    async function getJson(routePath, t) {
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, REQUEST_TIMEOUT_MS);
+      const timeoutError = () => {
+        const seconds = Math.round(REQUEST_TIMEOUT_MS / 1000);
+        const message = typeof t === 'function' ? t('timeoutError').replace('{s}', String(seconds)) : `timeout (${seconds}s)`;
+        return new Error(message);
+      };
+      try {
+        const response = await fetch(apiUrl(routePath), { cache: 'no-store', signal: controller.signal });
+        const body = await response.json().catch(() => null);
+        if (timedOut) throw timeoutError();
+        if (!response.ok || !body) throw new Error(body?.error ?? `HTTP ${response.status}`);
+        if (body.ok !== true) throw new Error(body?.error ?? 'request-failed');
+        return body;
+      } catch (failure) {
+        if (timedOut) throw timeoutError();
+        throw failure;
+      } finally {
+        window.clearTimeout(timer);
+      }
     }
 
     /** 284.6K / 1.2M / 14.3B: compact numbers, one decimal under 100 units. */
+    const TOKEN_UNITS = ['', 'K', 'M', 'B', 'T'];
+
     function fmtTokens(value) {
       const n = Number.isFinite(value) ? value : 0;
       if (n <= 0) return '0';
       if (n < 1000) return String(Math.round(n));
-      if (n < 1e6) return `${trim(n / 1000)}K`;
-      if (n < 1e9) return `${trim(n / 1e6)}M`;
-      return `${trim(n / 1e9)}B`;
+      let scaled = n;
+      let index = 0;
+      while (scaled >= 1000 && index < TOKEN_UNITS.length - 1) {
+        scaled /= 1000;
+        index += 1;
+      }
+      let text = trim(scaled);
+      // 四舍五入后可能凑成 1000（999_999 → "1000K"）：升一级单位再显示。
+      if (text === '1000' && index < TOKEN_UNITS.length - 1) {
+        scaled /= 1000;
+        index += 1;
+        text = trim(scaled);
+      }
+      return `${text}${TOKEN_UNITS[index]}`;
     }
 
     function trim(value) {
@@ -1643,6 +1928,15 @@ body:not([data-ds-dark-theme]) .tstip {
 
     function fmtPercent(ratio) {
       const n = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
+      return `${Math.round(n * 100)}%`;
+    }
+
+    /**
+     * 不封顶的百分比：预算条用。`fmtPercent` 会夹到 100%，配置了低预算时
+     * 超支被抹平成「已用 100%」，看不出超了多少。
+     */
+    function fmtPercentOpen(ratio) {
+      const n = Number.isFinite(ratio) && ratio > 0 ? ratio : 0;
       return `${Math.round(n * 100)}%`;
     }
 
@@ -1663,8 +1957,8 @@ body:not([data-ds-dark-theme]) .tstip {
      *
      * 价格随包发布、随包失效：改价时只改这一段，并同步 retrieved 与 README。
      * 节假日表只覆盖列出年份（当前 2026）；未覆盖的年份降级为"周末 + 时段"，
-     * 并在界面里注明，不静默猜。调休上班日不按工作日处理：官方写的是
-     * "其余时段，包括周末……为空闲时段"，周末就是低谷。
+     * 由 peakState 的 coverageYear 报出来，不静默猜。调休上班日不按工作日处理：
+     * 官方写的是"其余时段，包括周末……为空闲时段"，周末就是低谷。
      * ------------------------------------------------------------------ */
     const PRICING = {
       sourceZh: 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing',
@@ -1819,17 +2113,35 @@ body:not([data-ds-dark-theme]) .tstip {
       return rest > 0 ? `${days} ${t('unitDay')} ${rest} ${t('unitHour')}` : `${days} ${t('unitDay')}`;
     }
 
-    /** 峰谷一行文字：状态原因 + 距离下次切换。 */
-    function peakLine(peak, now, t) {
+    /**
+     * 峰谷一行文字：状态原因 + 距离下次切换，拆成「文字 + 时长 + 文字」的分段。
+     *
+     * 拆段是为了让中间那段时长单独走翻页动效：整句逐位翻会把「预计」两个字也
+     * 翻掉，那不是数字更新，只是噪音。
+     *
+     * 返回 `[{ text }, { text, flip: true }, …]`；`.map(s => s.text).join('')`
+     * 就是这一行的完整文字，`aria-label` 与测试都依赖这一点。
+     */
+    function peakLineSegments(peak, now, t) {
       const span = Number.isFinite(peak.until) ? peak.until - now : NaN;
-      const change = Number.isFinite(span)
-        ? (peak.kind === 'off' ? t('peakUntilPeak') : t('peakUntilOff')).replace('{span}', fmtSpan(span, t))
+      if (!Number.isFinite(span)) {
+        return [{ text: t('peakWindowsHint') }];
+      }
+      const template = peak.kind === 'off' ? t('peakUntilPeak') : t('peakUntilOff');
+      const label = fmtSpan(span, t);
+      const at = template.indexOf('{span}');
+      const segments = [];
+      const prefix = peak.kind === 'off'
+        ? (peak.reason === 'weekend' ? t('peakWeekendOff')
+          : peak.reason === 'holiday' ? t('peakHolidayOff') : '')
         : '';
-      if (peak.kind === 'peak') return change.length > 0 ? change : t('peakWindowsHint');
-      const prefix = peak.reason === 'weekend' ? t('peakWeekendOff')
-        : peak.reason === 'holiday' ? t('peakHolidayOff') : '';
-      return [prefix, change].filter((part) => part.length > 0).join(' · ')
-        || t('peakWindowsHint');
+      const head = at >= 0 ? template.slice(0, at) : template;
+      const tail = at >= 0 ? template.slice(at + '{span}'.length) : '';
+      const lead = [prefix, head].filter((part) => part.length > 0).join(' · ');
+      if (lead.length > 0) segments.push({ text: lead });
+      segments.push({ text: label, flip: true });
+      if (tail.length > 0) segments.push({ text: tail });
+      return segments;
     }
 
     /** 价目表里的模型短名：`deepseek-` 与版本前缀都去掉，只留 flash / pro。 */
@@ -1837,6 +2149,25 @@ body:not([data-ds-dark-theme]) .tstip {
       const name = typeof id === 'string' ? id : '';
       if (name.indexOf('deepseek-') !== 0) return name;
       return name.slice('deepseek-'.length).replace(/^v\d+(?:\.\d+)?-/, '');
+    }
+
+    /**
+     * 花费页的模型展示名：只做展示归一化，不改统计口径。
+     *
+     * 同一个模型在日志里至少有三种写法——`deepseek-v4.1-flash`、
+     * `DeepSeek-V4.1-Flash`、`deepseek/deepseek-v4.1-flash-1214-free`——去掉
+     * provider 前缀、`deepseek-` 前缀与 `-free` 后缀后它们才是同一个名字。
+     *
+     * 但末尾的 `-1017` / `-1214` 是**不同快照**，不能抹掉：抹掉会把两个真实
+     * 不同的模型并成一行，等于悄悄改写了归因。因此只保留这个日期段。
+     */
+    function displayModelName(id) {
+      const raw = typeof id === 'string' ? id.trim() : '';
+      if (raw.length === 0) return '';
+      let name = raw.slice(raw.lastIndexOf('/') + 1);
+      name = name.replace(/^deepseek[-/]/i, '');
+      name = name.replace(/-free$/i, '');
+      return name.length > 0 ? name : raw;
     }
 
     /**
@@ -1893,12 +2224,9 @@ body:not([data-ds-dark-theme]) .tstip {
       const listeners = new Set();
 
       function compute() {
-        const details = source?.details ?? {};
         return {
           state: source?.view,
-          profile: details.profile,
-          balance: overlay !== undefined ? overlay : details.balance,
-          failed: source?.failed === true,
+          balance: overlay !== undefined ? overlay : source?.details?.balance,
           stale,
         };
       }
@@ -2008,6 +2336,54 @@ body:not([data-ds-dark-theme]) .tstip {
       return now;
     }
 
+    /**
+     * 页面级峰谷时钟：仍按 15 秒读表，但只有会改变画面的量变了才触发重渲染：
+     * 峰谷 kind/until、北京时间当前小时，以及倒计时文案所处档位（与 fmtSpan
+     * 一致的分钟 / 小时 / 天三档）。侧栏自己的 useNow 不受影响。
+     */
+    function usePeakClock() {
+      const read = () => {
+        const now = Date.now();
+        const peak = peakState(now);
+        const span = Number.isFinite(peak.until) ? peak.until - now : NaN;
+        let countdown = '';
+        if (Number.isFinite(span)) {
+          const minutes = Math.max(1, Math.round(span / MINUTE_MS));
+          const hours = Math.max(1, Math.floor(minutes / 60));
+          countdown = minutes < 60 ? `m${minutes}`
+            : hours < 24 ? `h${hours}`
+              : `d${Math.floor(hours / 24)}h${hours % 24}`;
+        }
+        return { now, peak, hour: beijingParts(now).hour, countdown };
+      };
+      const [clock, setClock] = React.useState(read);
+      React.useEffect(() => {
+        const check = () => {
+          if (document.visibilityState === 'hidden') return;
+          const next = read();
+          setClock((prev) => (
+            prev.peak.kind === next.peak.kind
+            && prev.peak.until === next.peak.until
+            && prev.hour === next.hour
+            && prev.countdown === next.countdown
+              ? prev : next
+          ));
+        };
+        const timer = window.setInterval(check, 15_000);
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') check();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        window.addEventListener('focus', check);
+        return () => {
+          window.clearInterval(timer);
+          document.removeEventListener('visibilitychange', onVisible);
+          window.removeEventListener('focus', check);
+        };
+      }, []);
+      return { now: clock.now, peak: clock.peak };
+    }
+
     function useAccountStore(store) {
       return React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
     }
@@ -2028,7 +2404,6 @@ body:not([data-ds-dark-theme]) .tstip {
         amount: wallets === undefined ? '' : walletText(wallets),
         bonusAmount: bonus.length === 0 ? '' : walletText(bonus),
         usageUrl,
-        failed: balance?.status === 'failed',
         loading: signedIn && balance === undefined,
       };
     }
@@ -2036,7 +2411,7 @@ body:not([data-ds-dark-theme]) .tstip {
     function balanceNode(view, t) {
       if (!view.signedIn) return h('span', { className: 'tsb-muted' }, t('balanceSignedOut'));
       if (view.wallets !== undefined) {
-        return h('span', { className: 'tsb-amount' }, view.amount);
+        return h('span', { className: 'tsb-amount' }, h(FlipNumber, { text: view.amount }));
       }
       if (view.loading) return h('span', { className: 'tsb-muted' }, t('balanceLoading'));
       const label = t('balanceUnavailable');
@@ -2072,13 +2447,6 @@ body:not([data-ds-dark-theme]) .tstip {
       const date = parseKey(key);
       if (date === undefined) return String(key ?? '—');
       return `${date.getMonth() + 1}/${`${date.getDate()}`.padStart(2, '0')}`;
-    }
-
-    /** Clock time without seconds: the header timestamp stays quiet. */
-    function fmtTime(value) {
-      if (!Number.isFinite(value) || value <= 0) return '—';
-      const date = new Date(value);
-      return `${`${date.getHours()}`.padStart(2, '0')}:${`${date.getMinutes()}`.padStart(2, '0')}`;
     }
 
     function emptyCounters() {
@@ -2137,23 +2505,23 @@ body:not([data-ds-dark-theme]) .tstip {
     const HEATMAP_WEEKS = 16;
 
     /** The calendar window the heatmap draws: first cell through today. */
-    function heatWindow(days) {
+    function heatWindow(days, weeks) {
       const byDate = new Map();
       for (const day of days) {
         if (typeof day?.date === 'string') byDate.set(day.date, day);
       }
+      const span = Number.isFinite(weeks) && weeks > 0 ? weeks : HEATMAP_WEEKS;
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const lastMonday = new Date(today);
       lastMonday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
       const firstMonday = new Date(lastMonday);
-      firstMonday.setDate(lastMonday.getDate() - (HEATMAP_WEEKS - 1) * 7);
-      return { byDate, today, firstMonday };
+      firstMonday.setDate(lastMonday.getDate() - (span - 1) * 7);
+      return { byDate, today, firstMonday, weeks: span };
     }
 
-    function buildGrid(window) {
-      const { byDate, today, firstMonday } = window;
-      const weeks = HEATMAP_WEEKS;
+    function buildGrid(window, monthLabel) {
+      const { byDate, today, firstMonday, weeks } = window;
 
       const columns = [];
       const months = [];
@@ -2161,7 +2529,8 @@ body:not([data-ds-dark-theme]) .tstip {
         const monday = new Date(firstMonday);
         monday.setDate(firstMonday.getDate() + w * 7);
         if (w === 0 || monday.getDate() <= 7) {
-          months.push({ index: w, label: `${monday.getMonth() + 1}月` });
+          const month = monday.getMonth() + 1;
+          months.push({ index: w, label: monthLabel(month) });
         }
         const cells = [];
         for (let d = 0; d < 7; d += 1) {
@@ -2185,167 +2554,6 @@ body:not([data-ds-dark-theme]) .tstip {
       return { columns, months, weeks };
     }
 
-    /**
-     * The settings shell picks nav glyphs from a closed list of section ids and
-     * falls back to its gear for any third-party section. Claim the nav row
-     * whose visible text equals this plugin's own label and swap that fallback
-     * gear for the wallet mark, so the row reads as its own item rather than a
-     * duplicate of "General". Re-read on every sync so a locale switch keeps
-     * label and glyph consistent.
-     */
-    const NAV_ICON_MARKER = 'data-dsh-spend-ledger-nav-icon';
-    const NAV_ROW_SELECTOR = '[role="dialog"] nav button';
-
-    function navIconSvg() {
-      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#000" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">'
-        + '<path d="M2.1 4.6c0-.9.7-1.6 1.6-1.6h8.6c.9 0 1.6.7 1.6 1.6v1H2.1z"/>'
-        + '<path d="M2.1 4.6v6.8c0 .9.7 1.6 1.6 1.6h8.6c.9 0 1.6-.7 1.6-1.6V6.9"/>'
-        + '<path d="M13.9 6.9h-2.6c-.8 0-1.4.6-1.4 1.3s.6 1.3 1.4 1.3h2.6z"/>'
-        + '</svg>';
-    }
-
-    function navIconCss(maskUrl) {
-      return [
-        // Only the mark lives here; hiding the shell's own glyph is done in JS
-        // (see hideShellGlyph), because the gear can be a direct <svg>, an
-        // <img>, or wrapped in a span — a selector that matched only one shape
-        // left two icons on the row.
-        `[${NAV_ICON_MARKER}]::before {`,
-        "  content: '';",
-        '  flex: none;',
-        '  width: 16px;',
-        '  height: 16px;',
-        '  background-color: currentColor;',
-        `  -webkit-mask-image: url("${maskUrl}");`,
-        `  mask-image: url("${maskUrl}");`,
-        '  -webkit-mask-repeat: no-repeat;',
-        '  mask-repeat: no-repeat;',
-        '  -webkit-mask-position: center;',
-        '  mask-position: center;',
-        '  -webkit-mask-size: 16px 16px;',
-        '}',
-      ].join('\n');
-    }
-
-    /** Inline style we stamp on the shell glyph so it can be restored verbatim. */
-    const GLYPH_HIDDEN_ATTR = 'data-dsh-spend-ledger-hidden-glyph';
-
-    /**
-     * Hide the shell's fallback glyph inside one nav row.
-     *
-     * Walks the row's own elements and hides the first subtree that draws an
-     * icon — an svg, an img, or a wrapper holding one — skipping anything that
-     * also carries visible text. Returns a restore function, or undefined when
-     * the row shows no glyph to hide.
-     */
-    function hideShellGlyph(row) {
-      const hasText = (el) => String(el.textContent ?? '').trim().length > 0;
-      const drawsIcon = (el) => el.matches?.('svg, img') === true
-        || el.querySelector?.('svg, img') !== null;
-      for (const child of Array.from(row.children)) {
-        if (child.getAttribute(NAV_ICON_MARKER) !== null) continue;
-        if (hasText(child)) continue;
-        if (!drawsIcon(child)) continue;
-        const previous = child.getAttribute('style');
-        child.setAttribute(GLYPH_HIDDEN_ATTR, '');
-        child.style.setProperty('display', 'none', 'important');
-        return () => {
-          child.removeAttribute(GLYPH_HIDDEN_ATTR);
-          if (previous === null) child.removeAttribute('style');
-          else child.setAttribute('style', previous);
-        };
-      }
-      return undefined;
-    }
-
-    /** Whether the row still shows a shell glyph that our mark would duplicate. */
-    function hasVisibleGlyph(row) {
-      for (const child of Array.from(row.children)) {
-        if (child.getAttribute(NAV_ICON_MARKER) !== null) continue;
-        if (child.getAttribute(GLYPH_HIDDEN_ATTR) !== null) continue;
-        if (child.style.display === 'none') continue;
-        if (String(child.textContent ?? '').trim().length > 0) continue;
-        if (child.matches?.('svg, img') === true || child.querySelector?.('svg, img') !== null) return true;
-      }
-      return false;
-    }
-
-    function restoreHiddenGlyphs() {
-      for (const el of document.querySelectorAll(`[${GLYPH_HIDDEN_ATTR}]`)) {
-        el.style.removeProperty('display');
-        if (String(el.getAttribute('style') ?? '').trim().length === 0) el.removeAttribute('style');
-        el.removeAttribute(GLYPH_HIDDEN_ATTR);
-      }
-    }
-
-    function installNavIcon(ctx, resolveLabel) {
-      if (typeof document === 'undefined') return;
-      ctx.effect(() => {
-        const tag = document.createElement('style');
-        tag.dataset.plugin = PLUGIN_ID;
-        tag.dataset.pluginCss = 'dsh-spend-ledger/nav-icon';
-        tag.textContent = navIconCss(`data:image/svg+xml,${encodeURIComponent(navIconSvg())}`);
-        document.head.appendChild(tag);
-        let disposed = false;
-        let scheduled = false;
-        let claimedRow;
-        let restoreGlyph;
-        const releaseClaim = () => {
-          if (claimedRow !== undefined) claimedRow.removeAttribute(NAV_ICON_MARKER);
-          if (restoreGlyph !== undefined) {
-            restoreGlyph();
-            restoreGlyph = undefined;
-          }
-          claimedRow = undefined;
-        };
-        const sync = () => {
-          scheduled = false;
-          if (disposed) return;
-          const wanted = String(resolveLabel() ?? '').trim();
-          let ownRow;
-          if (wanted.length > 0) {
-            for (const row of document.querySelectorAll(NAV_ROW_SELECTOR)) {
-              if (String(row.textContent ?? '').trim() === wanted) {
-                ownRow = row;
-                break;
-              }
-            }
-          }
-          if (ownRow !== claimedRow) {
-            releaseClaim();
-            if (ownRow === undefined) return;
-            ownRow.setAttribute(NAV_ICON_MARKER, '');
-            claimedRow = ownRow;
-            restoreGlyph = undefined;
-          }
-          // The shell may re-render the row's children, which would put its own
-          // glyph back beside our mark. Re-check on every sync.
-          if (claimedRow !== undefined && hasVisibleGlyph(claimedRow)) {
-            if (restoreGlyph !== undefined) {
-              restoreGlyph();
-              restoreGlyph = undefined;
-            }
-            restoreGlyph = hideShellGlyph(claimedRow);
-          }
-        };
-        const schedule = () => {
-          if (scheduled || disposed) return;
-          scheduled = true;
-          queueMicrotask(sync);
-        };
-        sync();
-        const observer = new MutationObserver(schedule);
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-        return () => {
-          disposed = true;
-          observer.disconnect();
-          releaseClaim();
-          restoreHiddenGlyphs();
-          tag.remove();
-        };
-      }, 'dsh-spend-ledger: settings nav icon');
-    }
-
     function metricCell(label, value, accent) {
       return h(
         'div',
@@ -2353,6 +2561,58 @@ body:not([data-ds-dark-theme]) .tstip {
         h('div', { className: 'ts-metric-label' }, label),
         h('div', { className: `ts-metric-value${accent ? ' ts-metric-value-accent' : ''}` }, value),
       );
+    }
+
+    /**
+     * 翻页数字：只让**变了的那一位**翻。
+     *
+     * 做法是逐字符对比上一次渲染的文本，变化的位置各自包一层 overflow:hidden 的
+     * 容器，里面同时放旧字符与新字符，靠一条 CSS 动画把旧字符推上去、新字符从
+     * 下面顶进来。没变的字符是同一个 key，React 直接复用，不会重放动画。
+     *
+     * 不引入状态与定时器：动画完全由 CSS 的 animation 触发一次，组件重渲染不会
+     * 重启它。`prefers-reduced-motion` 时整段退化成静态文本（见 CSS）。
+     *
+     * 读屏读到的是完整文本：可见的翻页层对辅助技术隐藏，另外挂一份 aria-label。
+     */
+    function FlipNumber(props) {
+      const text = typeof props.text === 'string' ? props.text : String(props.text ?? '');
+      const className = typeof props.className === 'string' ? props.className : '';
+      const previousRef = React.useRef(text);
+      const previous = previousRef.current;
+      React.useEffect(() => {
+        previousRef.current = text;
+      }, [text]);
+      // 只在长度不变时逐位翻；长度变了（K/M 单位跳档、位数增加）整串换掉更稳，
+      // 逐位对齐会把小数点挤到别的位置，看起来像乱码。
+      const animate = previous !== text && previous.length === text.length;
+      const cells = [];
+      for (let index = 0; index < text.length; index += 1) {
+        const next = text.charAt(index);
+        const before = animate ? previous.charAt(index) : next;
+        if (before === next) {
+          cells.push(h('span', { key: `s${index}`, className: 'ts-flip-static' }, next));
+          continue;
+        }
+        cells.push(h('span', { key: `f${index}-${next}`, className: 'ts-flip-cell' },
+          h('span', { className: 'ts-flip-out', 'aria-hidden': 'true' }, before),
+          h('span', { className: 'ts-flip-in' }, next),
+        ));
+      }
+      return h('span', { className: `ts-flip${className.length > 0 ? ` ${className}` : ''}`, 'aria-label': text }, cells);
+    }
+
+    /**
+     * 峰谷倒计时的节点版：固定文字原样输出，只有时长那一段走翻页。
+     * 时长从「30 分钟」跳到「29 分钟」时，翻的是那两位数字，「预计」和
+     * 「后转高峰」不动。
+     */
+    function peakLineNode(peak, now, t) {
+      return peakLineSegments(peak, now, t).map((segment, index) => (
+        segment.flip
+          ? h(FlipNumber, { key: `f${index}`, text: segment.text })
+          : h('span', { key: `s${index}` }, segment.text)
+      ));
     }
 
     /* --------------------------- 余额 + 峰谷 --------------------------- */
@@ -2380,14 +2640,20 @@ body:not([data-ds-dark-theme]) .tstip {
     }
 
     /**
-     * 全插件唯一的浮窗层：挂在 document.body 上、fixed 定位，内容短、可换行、
-     * 贴边自动翻转。原生 `title` 既不能设计也太长，所以所有悬停提示都走这里。
+     * 全插件唯一的浮窗层：fixed 定位，内容短、可换行、贴边自动翻转。原生 `title`
+     * 既不能设计也太长，所以所有悬停提示都走这里。节点挂在 React Portal 提供的宿主
+     * 容器里（见 TipHost），不直接往 document.body 上塞 DOM。
      */
     function createTipLayer() {
       let element;
+      // 当前是否可见（含淡入/淡出过渡中），以及退场延时器。
+      let visible = false;
+      let hideTimer = 0;
       // 是否用顶层浮层（Popover API）。走这条路径时**不能**写内联 display：
       // 内联样式会压过 showPopover 的显示，浮窗就"打开但看不见"。
       let popover = false;
+      // 已挂载的宿主节点；多个并存时用最后挂载的那个。
+      const hosts = [];
       const TIP_MARGIN = 8;
       const TIP_GAP = 6;
 
@@ -2465,15 +2731,15 @@ body:not([data-ds-dark-theme]) .tstip {
 
       function ensure() {
         if (element !== undefined) return element;
+        const host = hosts[hosts.length - 1];
+        if (host === undefined) return undefined;
         element = document.createElement('div');
-        // 样式挂在**这一个**元素上：它既是被定位的盒子，也是可见的盒子。
-        // 里面不再套一层，否则外层会带着浏览器给 popover 的默认样式
-        // （Canvas 背景 + solid 边框 + 0.25em 内边距）露出一圈白边。
-        element.className = 'tstip';
-        element.setAttribute('data-dsh-spend-ledger-tip', '');
+        // 样式全部在 CSS 的 .tstip 里（含对 popover 默认样式的覆盖）；这里只建节点。
         // 不声明 role="tooltip"：宿主样式表里有全局的 [role="tooltip"] 规则（带一个
         // 箭头伪元素），会在我们这层左上角画出一个方块。浮窗内容与各元素的
         // aria-label 重复，对读屏是噪音，所以整层对辅助技术隐藏。
+        element.className = 'tstip';
+        element.setAttribute('data-dsh-spend-ledger-tip', '');
         element.setAttribute('aria-hidden', 'true');
         // 顶层浮层（Popover API）：跳过所有祖先的 overflow/z-index/transform，
         // 侧栏这种窄列不会把浮窗切掉。不支持时退回普通 fixed 定位。
@@ -2483,22 +2749,7 @@ body:not([data-ds-dark-theme]) .tstip {
         } else {
           element.style.display = 'none';
         }
-        // 顶层浮层的 UA 默认样式是 `inset: 0; margin: auto`（居中铺满），
-        // 只写 left/top 会和残留的 right/bottom 打架，所以四边都显式收掉；
-        // 边框/内边距/背景同样显式覆盖，别让 UA 的 Canvas 底色漏出来。
-        element.style.position = 'fixed';
-        element.style.right = 'auto';
-        element.style.bottom = 'auto';
-        element.style.margin = '0';
-        element.style.border = '1px solid var(--tstip-border)';
-        element.style.borderRadius = '14px';
-        element.style.background = 'var(--tstip-bg)';
-        element.style.boxShadow = 'var(--tstip-shadow)';
-        element.style.backdropFilter = 'blur(22px) saturate(180%)';
-        element.style.webkitBackdropFilter = 'blur(22px) saturate(180%)';
-        element.style.padding = '10px 13px';
-        element.style.overflow = 'visible';
-        document.body.appendChild(element);
+        host.appendChild(element);
         return element;
       }
 
@@ -2508,7 +2759,8 @@ body:not([data-ds-dark-theme]) .tstip {
           return;
         }
         try {
-          host.showPopover();
+          // 已经在顶层时再调一次 showPopover 没有意义（个别实现还会抛错）。
+          if (!host.matches(':popover-open')) host.showPopover();
         } catch {
           // 顶层不可用（策略或旧内核）：退回普通 fixed，至少看得见。
           popover = false;
@@ -2529,10 +2781,44 @@ body:not([data-ds-dark-theme]) .tstip {
         host.style.display = 'none';
       };
 
+      const cancelHide = () => {
+        if (hideTimer !== 0) {
+          window.clearTimeout(hideTimer);
+          hideTimer = 0;
+        }
+      };
+
       return {
+        /** React Portal 宿主挂载/卸载时调用；浮窗节点随宿主移动，不残留。 */
+        attachHost(node) {
+          if (node === undefined || node === null) return;
+          const index = hosts.indexOf(node);
+          if (index >= 0) hosts.splice(index, 1);
+          hosts.push(node);
+          if (element !== undefined && element.parentNode !== node) {
+            node.appendChild(element);
+            if (visible) open(element);
+          }
+        },
+        detachHost(node) {
+          const index = hosts.indexOf(node);
+          if (index < 0) return;
+          hosts.splice(index, 1);
+          if (element === undefined || element.parentNode !== node) return;
+          cancelHide();
+          visible = false;
+          element.classList.remove('tstip-open');
+          close(element);
+          element.remove();
+          element = undefined;
+        },
         show(target, content) {
           if (typeof document === 'undefined' || target === undefined) return;
           const host = ensure();
+          if (host === undefined) return;
+          // 若正处在退场计时里：取消它，复用当前节点重新淡入。
+          cancelHide();
+          const wasVisible = visible;
           host.textContent = '';
           build(content, host);
           // 先落在原点量一次尺寸，再算位置：量的时候不可见，但已经完成布局。
@@ -2560,11 +2846,28 @@ body:not([data-ds-dark-theme]) .tstip {
           host.style.left = `${spot.left}px`;
           host.style.top = `${spot.top}px`;
           host.style.visibility = 'visible';
+          if (!wasVisible) {
+            // 上面的 getBoundingClientRect 已经让浏览器算过一遍「隐藏」的样式，
+            // 此时加上 open 类，opacity/translate 的过渡才会真正播出来。
+            host.classList.add('tstip-open');
+          }
+          visible = true;
         },
         hide() {
-          if (element !== undefined) close(element);
+          if (element === undefined || !visible) return;
+          visible = false;
+          element.classList.remove('tstip-open');
+          cancelHide();
+          // 等退场过渡播完（opacity 140ms / translate 160ms）再真正隐藏。
+          hideTimer = window.setTimeout(() => {
+            hideTimer = 0;
+            if (!visible && element !== undefined) close(element);
+          }, 180);
         },
         dispose() {
+          cancelHide();
+          visible = false;
+          hosts.length = 0;
           if (element !== undefined) {
             close(element);
             element.remove();
@@ -2572,6 +2875,23 @@ body:not([data-ds-dark-theme]) .tstip {
           }
         },
       };
+    }
+
+    /**
+     * 浮窗宿主：用 React Portal 在 body 下放一个空容器，createTipLayer 把浮窗节点
+     * 挂进来。浮窗本身仍是 fixed / 顶层 popover，位置不受宿主影响；组件卸载时一起撤掉。
+     */
+    function TipHost(props) {
+      const tip = props.tip;
+      const hostRef = React.useRef(null);
+      React.useEffect(() => {
+        const node = hostRef.current;
+        if (node === null || tip === undefined) return undefined;
+        tip.attachHost(node);
+        return () => tip.detachHost(node);
+      }, [tip]);
+      if (typeof document === 'undefined' || tip === undefined) return null;
+      return ReactDOM.createPortal(h('div', { ref: hostRef, className: 'ts-tip-host' }), document.body);
     }
 
     /**
@@ -2636,39 +2956,68 @@ body:not([data-ds-dark-theme]) .tstip {
       );
     }
 
-    /** 官方价文字表：两模型 × 三项（命中 / 未命中 / 输出），当前时段加粗、高峰列红字。 */
-    function PriceTable(props) {
-      const t = props.t;
-      const peak = props.peak;
-      const offNow = peak.kind === 'off';
-      const rows = [
-        { key: 'hit', label: t('priceHit') },
-        { key: 'miss', label: t('priceMiss') },
-        { key: 'out', label: t('priceOutput') },
-      ];
-      return h('div', { className: 'ts-pt' },
-        h('div', { className: 'ts-pt-row ts-pt-head' },
-          h('span', { className: 'ts-pt-model' }, t('priceModel')),
-          ...PRICING.models.map((model) => h('span', { key: model.id, className: 'ts-pt-price' }, shortModel(model.id))),
-        ),
-        ...rows.map((row) => h('div', { key: row.key, className: 'ts-pt-row' },
-          h('span', { className: 'ts-pt-model' }, row.label),
-          ...PRICING.models.map((model) => {
-            const peakValue = model.peak[row.key];
-            const offValue = model.offPeak[row.key];
-            return h('span', { key: model.id, className: 'ts-pt-price' },
-              offNow
-                ? [h('span', { key: 'p', className: 'ts-pt-muted' }, `${peakValue}`), ' / ', h('b', { key: 'o', className: 'ts-pt-on' }, `${offValue}`)]
-                : [h('b', { key: 'p', className: 'ts-pt-on is-peak' }, `${peakValue}`), ' / ', h('span', { key: 'o', className: 'ts-pt-muted' }, `${offValue}`)],
-            );
-          }),
-        )),
-      );
-    }
-
     /* ---------------------- 低余额充值提醒 ---------------------- */
 
     const LOW_BALANCE_KEY = 'dsh-spend-ledger/low-balance';
+
+    /* ---------------------- 界面效果开关 ---------------------- */
+
+    /**
+     * 两个可选动效的开关：按钮拖拽形变、卡片按压倾斜。
+     *
+     * 存 localStorage 而不是宿主 Config：它们是这台机器上的手感偏好，与统计
+     * 口径无关。默认都开——动效本身很轻，但总有人不想要，给个出口。
+     * 关闭后对应的 hook 直接不挂监听器，零开销。
+     */
+    const EFFECTS_KEY = 'dsh-spend-ledger/effects';
+    const EFFECTS_FALLBACK = { jellyDrag: true, cardPress: true };
+
+    function readEffectsSettings() {
+      try {
+        const raw = window.localStorage.getItem(EFFECTS_KEY);
+        if (raw === null) return EFFECTS_FALLBACK;
+        const parsed = JSON.parse(raw);
+        return {
+          jellyDrag: parsed?.jellyDrag !== false,
+          cardPress: parsed?.cardPress !== false,
+        };
+      } catch {
+        return EFFECTS_FALLBACK;
+      }
+    }
+
+    function createEffectsStore() {
+      let value = readEffectsSettings();
+      const listeners = new Set();
+      const emit = () => { for (const listener of [...listeners]) listener(); };
+      return {
+        get() { return value; },
+        set(next) {
+          value = next;
+          try {
+            window.localStorage.setItem(EFFECTS_KEY, JSON.stringify(next));
+          } catch {
+            // 隐私模式或存储被禁用：只在本次会话内生效。
+          }
+          emit();
+        },
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+      };
+    }
+
+    let effectsStoreInstance;
+    function getEffectsStore() {
+      if (effectsStoreInstance === undefined) effectsStoreInstance = createEffectsStore();
+      return effectsStoreInstance;
+    }
+
+    function useEffectsSettings() {
+      const store = getEffectsStore();
+      return React.useSyncExternalStore(store.subscribe, store.get, store.get);
+    }
 
     /** 余额提醒设置：阈值（0 = 关闭）。 */
     function readLowBalanceSettings() {
@@ -2695,14 +3044,14 @@ body:not([data-ds-dark-theme]) .tstip {
       } catch {
         // 隐私模式或存储被禁用：设置只在本次会话内生效，不阻塞界面。
       }
-      lowBalanceStore.set(next);
+      getLowBalanceStore().set(next);
     }
 
     /**
      * 充值提醒设置的唯一来源。侧栏与花费页输入框都订阅它——
      * 否则两处各自 useState，在设置页改完阈值侧栏根本不知道。
      */
-    const lowBalanceStore = (() => {
+    function createLowBalanceStore() {
       let value = readLowBalanceSettings();
       const listeners = new Set();
       return {
@@ -2715,16 +3064,19 @@ body:not([data-ds-dark-theme]) .tstip {
           listeners.add(listener);
           return () => { listeners.delete(listener); };
         },
-        /** 跨窗口/跨标签页：另一个窗口改了 localStorage 时同步过来。 */
-        syncFromStorage() {
-          value = readLowBalanceSettings();
-          for (const listener of [...listeners]) listener();
-        },
       };
-    })();
+    }
+
+    // 懒初始化：工厂执行时不碰 localStorage，等界面第一次读取时才建。
+    let lowBalanceStoreInstance;
+    function getLowBalanceStore() {
+      if (lowBalanceStoreInstance === undefined) lowBalanceStoreInstance = createLowBalanceStore();
+      return lowBalanceStoreInstance;
+    }
 
     function useLowBalanceSettings() {
-      return React.useSyncExternalStore(lowBalanceStore.subscribe, lowBalanceStore.get, lowBalanceStore.get);
+      const store = getLowBalanceStore();
+      return React.useSyncExternalStore(store.subscribe, store.get, store.get);
     }
 
     /** 把钱包余额解析成数值；多币种取 CNY 优先，没有 CNY 取第一个。 */
@@ -2751,6 +3103,855 @@ body:not([data-ds-dark-theme]) .tstip {
 
     /** 官方充值页的兜底地址；账号服务给出 links.topUpUrl 时以它为准。 */
     const TOP_UP_FALLBACK_URL = 'https://platform.deepseek.com/top_up';
+
+    /**
+     * 拖拽变形的果冻按钮。
+     *
+     * 物理模型：把按钮当成一块各向同性、面积不可压缩的软胶。被拉向某方向时，
+     * 沿该轴伸长 s、垂直轴缩短 1/s —— 面积守恒，看起来是「被拽开」而不是
+     * 「被放大」。方向任意，用 rotate(θ)·scale(s,1/s)·rotate(−θ) 表达，落到
+     * 元素上先合成成一个 2D matrix，每帧只写一次 transform。
+     *
+     * 手感分两段，但共用同一份状态（位置 / 伸长 / 速度），所以段与段之间没有
+     * 断点：
+     *  - 按住拖动：渲染值由一条跟手弹簧追指针，rAF 每帧最多写一次样式；鼠标
+     *    上报频率再高也不会一帧写多次，指针的小抖动被弹簧滤掉，跟手不拖泥带水；
+     *  - 松手：无缝换成欠阻尼回弹弹簧（k=180, ζ=0.45）回到 0 / 1，拖动阶段
+     *    攒下的位置与速度原样带进去，回弹的过冲仍然来自手势本身。
+     *
+     * 两条弹簧都用解析解推进，任意刷新率（60/120/144Hz）与掉帧后的步长都
+     * 稳定；状态只写在元素 style 上，不进 React state。
+     *
+     * 参数：maxPull 是位移上限（像素），stretch 是最大伸长比例。
+     */
+    function useJellyDrag(options) {
+      const ref = React.useRef(null);
+      const dragRef = React.useRef(null);
+      const frameRef = React.useRef(0);
+      const lastFrameRef = React.useRef(0);
+      // 当前渲染状态（位置 / 伸长 / 速度 / 拉伸轴），只在这一个对象里演化。
+      const stateRef = React.useRef({ x: 0, y: 0, s: 1, vx: 0, vy: 0, vs: 0, ux: 1, uy: 0 });
+      const maxPull = options?.maxPull ?? 10;
+      const stretch = options?.stretch ?? 0.22;
+      // 关闭时不挂任何监听器：不做形变，也不吞 click。
+      const enabled = options?.enabled !== false;
+
+      const FOLLOW_STIFFNESS = 1100;
+      const FOLLOW_ZETA = 0.9;
+      const RELEASE_STIFFNESS = 180;
+      const RELEASE_ZETA = 0.45;
+
+      /**
+       * 阻尼弹簧的解析解（ζ<1）：给定当前值、速度、目标与时间步长，直接算出
+       * 下一步。比逐帧欧拉积分更稳，帧间隔抖动时轨迹也一致。
+       */
+      const advance = (u, v, target, stiffness, zeta, dt) => {
+        const w = Math.sqrt(stiffness);
+        const d = zeta * w;
+        const wd = w * Math.sqrt(1 - zeta * zeta);
+        const decay = Math.exp(-d * dt);
+        const cos = Math.cos(wd * dt);
+        const sin = Math.sin(wd * dt);
+        const p = u - target;
+        return [
+          target + decay * (p * cos + ((v + d * p) / wd) * sin),
+          decay * (v * cos - ((d * v + stiffness * p) / wd) * sin),
+        ];
+      };
+
+      /** 把状态合成为沿拉伸轴的面积守恒矩阵并写入 style（不读布局）。 */
+      const paint = (element, st) => {
+        const dist = Math.hypot(st.x, st.y);
+        if (dist > 0.5) {
+          st.ux = st.x / dist;
+          st.uy = st.y / dist;
+        }
+        const inv = 1 / st.s;
+        const c = st.ux;
+        const sn = st.uy;
+        const a = st.s * c * c + inv * sn * sn;
+        const b = (st.s - inv) * c * sn;
+        const d = st.s * sn * sn + inv * c * c;
+        element.style.transform = `matrix(${a.toFixed(4)}, ${b.toFixed(4)}, ${b.toFixed(4)}, ${d.toFixed(4)}, ${st.x.toFixed(2)}, ${st.y.toFixed(2)})`;
+      };
+
+      const stopLoop = () => {
+        if (frameRef.current !== 0) {
+          window.cancelAnimationFrame(frameRef.current);
+          frameRef.current = 0;
+        }
+      };
+
+      const resetState = () => {
+        const st = stateRef.current;
+        st.x = 0;
+        st.y = 0;
+        st.s = 1;
+        st.vx = 0;
+        st.vy = 0;
+        st.vs = 0;
+        st.ux = 1;
+        st.uy = 0;
+      };
+
+      const clearVisual = (element) => {
+        element.style.removeProperty('transform');
+        element.classList.remove('ts-jelly');
+      };
+
+      const tick = (now) => {
+        frameRef.current = 0;
+        const element = ref.current;
+        if (element === null) return;
+        const st = stateRef.current;
+        const drag = dragRef.current;
+        const dragging = drag !== null && drag.moved;
+        let elapsed = (now - lastFrameRef.current) / 1000;
+        lastFrameRef.current = now;
+        // 标签页切回来时 elapsed 可能很大：夹住，避免一帧跳飞。
+        if (elapsed > 0.05) elapsed = 0.05;
+        if (!(elapsed > 0)) elapsed = 0;
+        if (elapsed > 0) {
+          const stiffness = dragging ? FOLLOW_STIFFNESS : RELEASE_STIFFNESS;
+          const zeta = dragging ? FOLLOW_ZETA : RELEASE_ZETA;
+          const tx = dragging ? drag.tx : 0;
+          const ty = dragging ? drag.ty : 0;
+          const ts = dragging ? drag.ts : 1;
+          [st.x, st.vx] = advance(st.x, st.vx, tx, stiffness, zeta, elapsed);
+          [st.y, st.vy] = advance(st.y, st.vy, ty, stiffness, zeta, elapsed);
+          [st.s, st.vs] = advance(st.s, st.vs, ts, stiffness, zeta, elapsed);
+        }
+        paint(element, st);
+        if (dragging) {
+          const atTarget = Math.abs(st.x - drag.tx) < 0.05 && Math.abs(st.y - drag.ty) < 0.05
+            && Math.abs(st.s - drag.ts) < 0.002
+            && Math.abs(st.vx) < 3 && Math.abs(st.vy) < 3 && Math.abs(st.vs) < 0.05;
+          // 追平指针后停掉循环，等下一次 pointermove 再唤醒；按住不动时不空转。
+          if (!atTarget) frameRef.current = window.requestAnimationFrame(tick);
+          return;
+        }
+        // 阈值按「肉眼已经看不出」定：0.05px 位移、0.3% 形变。
+        const settled = Math.abs(st.x) < 0.05 && Math.abs(st.y) < 0.05
+          && Math.abs(st.s - 1) < 0.003
+          && Math.abs(st.vx) < 3 && Math.abs(st.vy) < 3 && Math.abs(st.vs) < 0.05;
+        if (settled) {
+          // 收尾一定要清干净：留下 rotate/scale 残值会让按钮停在亚像素偏移上，
+          // 下一次拖拽的起点也跟着歪。
+          resetState();
+          clearVisual(element);
+          return;
+        }
+        frameRef.current = window.requestAnimationFrame(tick);
+      };
+
+      const ensureLoop = () => {
+        if (frameRef.current !== 0) return;
+        lastFrameRef.current = window.performance.now();
+        frameRef.current = window.requestAnimationFrame(tick);
+      };
+
+      React.useEffect(() => {
+        const element = ref.current;
+        if (element === null) return undefined;
+        // 用户在设置里关掉了拖拽动效：不挂监听器，按钮退回普通点击行为。
+        if (!enabled) return undefined;
+        // 尊重「减少动态效果」：直接不参与拖拽形变。
+        const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+
+        const onPointerDown = (event) => {
+          if (event.button !== 0) return;
+          if (reduceMotion()) return;
+          // 上一次回弹还没收完又被按住：先停掉并归位，新手势从静止开始，
+          // 免得残留的位移把这次拖拽的起点带歪。
+          stopLoop();
+          resetState();
+          clearVisual(element);
+          dragRef.current = {
+            id: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            moved: false,
+            tx: 0,
+            ty: 0,
+            ts: 1,
+          };
+          element.setPointerCapture?.(event.pointerId);
+        };
+
+        /*
+         * 拖拽结束后浏览器仍会补发一次 click。不拦掉的话，「拖一下设置按钮」
+         * 会顺手把浮层打开——用户明明只是想拽它。
+         *
+         * 用捕获阶段拦：click 在 pointerup 之后同步派发，此时 dragRef 已被清空，
+         * 所以另外记一个「刚拖过」的标记，命中就吞掉这一次 click。
+         */
+        let swallowClick = false;
+        let swallowTimer = 0;
+        const onClickCapture = (event) => {
+          if (!swallowClick) return;
+          swallowClick = false;
+          window.clearTimeout(swallowTimer);
+          event.preventDefault();
+          event.stopPropagation();
+        };
+
+        const onPointerMove = (event) => {
+          const drag = dragRef.current;
+          if (drag === null || drag.id !== event.pointerId) return;
+          let dx = event.clientX - drag.startX;
+          let dy = event.clientY - drag.startY;
+          const distance = Math.hypot(dx, dy);
+          if (!drag.moved && distance < 4) return;
+          if (!drag.moved) {
+            drag.moved = true;
+            element.classList.add('ts-jelly');
+          }
+          // 位移封顶：超过上限后只保留方向，不再继续跑远。
+          if (distance > maxPull) {
+            const k = maxPull / distance;
+            dx *= k;
+            dy *= k;
+          }
+          // 伸长量按位移比例给，上限 stretch；面积守恒由 paint 的矩阵保证。
+          const ratio = Math.min(1, Math.hypot(dx, dy) / maxPull);
+          drag.tx = dx;
+          drag.ty = dy;
+          drag.ts = 1 + stretch * ratio;
+          // 只更新目标，不直接写样式：由 rAF 每帧统一追一次。
+          ensureLoop();
+        };
+
+        const finishDrag = (event, cancelled) => {
+          const drag = dragRef.current;
+          if (drag === null || drag.id !== event.pointerId) return;
+          dragRef.current = null;
+          try { element.releasePointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
+          if (!drag.moved) {
+            clearVisual(element);
+            return;
+          }
+          if (!cancelled) {
+            // 这次是拖拽，不是点击：让紧随其后的 click 不生效。
+            swallowClick = true;
+            // 有些平台拖拽后不派发 click（例如指针被释放到窗口外）。标记必须在
+            // 一小段时间后自动失效，否则下一次真正的点击会被白白吞掉。
+            window.clearTimeout(swallowTimer);
+            swallowTimer = window.setTimeout(() => { swallowClick = false; }, 400);
+          }
+          // 不回读指针、不重置状态：下一帧起同一份状态改用回弹弹簧，位置与
+          // 速度完全连续，所以松手处看不出断点。
+          ensureLoop();
+        };
+
+        const onPointerUp = (event) => finishDrag(event, false);
+        const onPointerCancel = (event) => finishDrag(event, true);
+
+        element.addEventListener('pointerdown', onPointerDown);
+        element.addEventListener('pointermove', onPointerMove);
+        element.addEventListener('pointerup', onPointerUp);
+        element.addEventListener('pointercancel', onPointerCancel);
+        element.addEventListener('click', onClickCapture, true);
+        return () => {
+          stopLoop();
+          window.clearTimeout(swallowTimer);
+          // 卸载或关闭动效时把元素恢复原样，不让半截形变留在按钮上。
+          resetState();
+          clearVisual(element);
+          element.removeEventListener('pointerdown', onPointerDown);
+          element.removeEventListener('pointermove', onPointerMove);
+          element.removeEventListener('pointerup', onPointerUp);
+          element.removeEventListener('pointercancel', onPointerCancel);
+          element.removeEventListener('click', onClickCapture, true);
+        };
+      }, [maxPull, stretch, enabled]);
+
+      return ref;
+    }
+
+    /**
+     * 卡片的按压倾斜。
+     *
+     * 物理模型：卡片是一块薄板，指针在某个位置把它压住，那一角就往屏幕里沉，
+     * 整块绕「压点与中心连线」的垂直轴倾斜。压左上角 → 左上角陷进去、右下角
+     * 微微翘起；压右下角反之。用 CSS 3D 的 rotateX / rotateY 表达：
+     *
+     * 屏幕坐标是 x 向右、y 向下、z 指向观察者，按 CSS 的旋转矩阵算下来：
+     *   rotateX 正角 → 顶边 z 变小（远离/沉），底边靠近
+     *   rotateY 正角 → 右边远离（沉），左边靠近
+     *
+     * 于是「让压点那一侧沉进去」需要：
+     *   tiltX = -ny · θ   上半(ny<0) → 正角 → 顶边沉
+     *   tiltY = +nx · θ   左半(nx<0) → 负角 → 左边沉
+     *
+     * 两个符号不一样，很容易凭直觉写错（写成同号会变成「压哪翘哪」）。
+     * 改动这里请拿左上角验证：左上角应当陷进去，而不是抬起来。
+     *
+     * 倾斜量按压点到中心的归一化半径增长，并留一段中心死区：鼠标停在卡片正中间
+     * 时卡片是平的，越靠近角越明显——这既符合「按哪儿哪儿沉」，也不会让鼠标
+     * 扫过文字时整卡跟着晃。
+     *
+     * 离开卡片后倾斜量用欠阻尼弹簧回 0，回弹一次收住。
+     *
+     * 挂在容器上做事件委托；只写 CSS 自定义属性 + transform，不进 React state。
+     */
+    function useEdgePressure(ref, enabled) {
+      React.useEffect(() => {
+        const root = ref.current;
+        if (root === null) return undefined;
+        // 用户在设置里关掉了卡片压感，或系统要求减少动态效果：不挂监听器，卡片保持平放。
+        if (!enabled) return undefined;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true) return undefined;
+        /*
+         * 倾角按卡片尺寸归一，否则大小卡片的观感会不一致：
+         * 同样 4.5°，600px 宽的卡片角点要移动约 600·sin(4.5°) ≈ 47px，而
+         * 200px 的小卡片只移动 16px——大卡看起来「歪得厉害」，小卡几乎没动。
+         *
+         * 所以固定的是「角点下沉的像素量」，角度由它反推：
+         *   θ = asin(SINK_PX / 半对角线)
+         * 这样尺寸不同的卡片，按在角落时角点沉下去的深度一致。
+         */
+        const SINK_PX = 11;
+        // 角度上限：超小卡片反推出来会很大，夹住避免像翻牌。
+        const MAX_TILT = 4.2;
+        // 最大内缩：倾斜时轻微缩一点，强化「被压住」的观感。
+        const MAX_SINK = 0.008;
+        // 中心死区（归一化半径 0..1），死区外线性增长到 1。
+        const DEADZONE = 0.30;
+        // 回弹弹簧：k=200、ζ=0.58，回弹一次后收住。
+        const STIFFNESS = 200;
+        const DAMPING = 2 * Math.sqrt(STIFFNESS) * 0.58;
+        const STEP = 1 / 240;
+
+        // 指针当前压住的卡片：{ nx, ny, value, limit }。
+        let activeCard = null;
+        let active = null;
+        // 正在弹回的卡片各自一条弹簧，共用一个 rAF；换卡时旧卡继续自己放平，
+        // 不会被新卡打断，也不会卡在倾斜状态。
+        const returning = new Map();
+        let frame = 0;
+        let last = 0;
+
+        const limitOf = (width, height) => {
+          const halfDiagonal = Math.hypot(width, height) / 2;
+          if (!(halfDiagonal > 0)) return MAX_TILT;
+          const radians = Math.asin(Math.min(1, SINK_PX / halfDiagonal));
+          return Math.min(MAX_TILT, (radians * 180) / Math.PI);
+        };
+
+        // 角度随压点变化时算一次并记在 tilt 里；逐帧回弹只复用这个角度、只写变量，
+        // 不在每一帧读 getBoundingClientRect（那会强制同步布局）。
+        const paint = (card, tilt, value) => {
+          const tiltX = -tilt.ny * tilt.limit * value;
+          const tiltY = tilt.nx * tilt.limit * value;
+          card.style.setProperty('--ts-tilt-x', `${tiltX.toFixed(2)}deg`);
+          card.style.setProperty('--ts-tilt-y', `${tiltY.toFixed(2)}deg`);
+          card.style.setProperty('--ts-sink', (1 - MAX_SINK * value).toFixed(5));
+        };
+
+        const clear = (card) => {
+          card.style.removeProperty('--ts-tilt-x');
+          card.style.removeProperty('--ts-tilt-y');
+          card.style.removeProperty('--ts-sink');
+          card.classList.remove('ts-card-pressed');
+        };
+
+        const tick = (now) => {
+          frame = 0;
+          let elapsed = (now - last) / 1000;
+          last = now;
+          if (elapsed > 0.05) elapsed = 0.05;
+          for (const [card, anim] of returning) {
+            let remaining = elapsed;
+            while (remaining > 0) {
+              const dt = Math.min(STEP, remaining);
+              remaining -= dt;
+              anim.velocity += (-STIFFNESS * anim.value - DAMPING * anim.velocity) * dt;
+              anim.value += anim.velocity * dt;
+            }
+            if (Math.abs(anim.value) < 0.004 && Math.abs(anim.velocity) < 0.02) {
+              returning.delete(card);
+              clear(card);
+              continue;
+            }
+            // 过冲只压到 0：弹回放平即止，不反向翘起。
+            anim.value = Math.max(0, anim.value);
+            paint(card, anim, anim.value);
+          }
+          if (returning.size > 0) frame = window.requestAnimationFrame(tick);
+        };
+
+        const ensureTicking = () => {
+          if (frame !== 0) return;
+          last = window.performance.now();
+          frame = window.requestAnimationFrame(tick);
+        };
+
+        /** 松开当前卡片：把当前倾斜量交给回弹队列，随后由 rAF 逐帧放平。 */
+        const release = (card) => {
+          if (card === null || activeCard !== card || active === null) return;
+          returning.set(card, {
+            nx: active.nx,
+            ny: active.ny,
+            limit: active.limit,
+            value: active.value,
+            velocity: 0,
+          });
+          activeCard = null;
+          active = null;
+          ensureTicking();
+        };
+
+        const onPointerMove = (event) => {
+          const card = event.target?.closest?.('.ts-card') ?? null;
+          if (card === null) {
+            release(activeCard);
+            return;
+          }
+          if (card !== activeCard) {
+            release(activeCard);
+            activeCard = card;
+            active = null;
+          }
+          const box = card.getBoundingClientRect();
+          if (box.width <= 0 || box.height <= 0) {
+            release(card);
+            return;
+          }
+          const cx = box.width / 2;
+          const cy = box.height / 2;
+          const nx = (event.clientX - box.left - cx) / cx;
+          const ny = (event.clientY - box.top - cy) / cy;
+          // 归一化半径：角落处为 1，中心为 0。
+          const radius = Math.min(1, Math.hypot(nx, ny) / Math.SQRT2);
+          const raw = radius <= DEADZONE ? 0 : (radius - DEADZONE) / (1 - DEADZONE);
+          // smoothstep：进出死区时没有折角。
+          const strength = raw * raw * (3 - 2 * raw);
+          if (strength <= 0) {
+            // 中心死区：松开当前卡片，让它从最后一次倾斜量平滑放平。
+            release(card);
+            return;
+          }
+          // 指针重新压回一张正在回弹的卡：停掉它的回弹，改由指针接管。
+          returning.delete(card);
+          const limit = limitOf(box.width, box.height);
+          if (active === null) {
+            active = { nx, ny, value: strength, limit };
+            card.classList.add('ts-card-pressed');
+          } else {
+            active.nx = nx;
+            active.ny = ny;
+            active.value = strength;
+            active.limit = limit;
+          }
+          paint(card, active, strength);
+        };
+
+        const onPointerLeave = () => {
+          release(activeCard);
+        };
+
+        root.addEventListener('pointermove', onPointerMove);
+        root.addEventListener('pointerleave', onPointerLeave);
+        return () => {
+          if (frame !== 0) window.cancelAnimationFrame(frame);
+          frame = 0;
+          if (activeCard !== null) clear(activeCard);
+          for (const card of returning.keys()) clear(card);
+          returning.clear();
+          activeCard = null;
+          active = null;
+          root.removeEventListener('pointermove', onPointerMove);
+          root.removeEventListener('pointerleave', onPointerLeave);
+        };
+      }, [ref, enabled]);
+    }
+
+    /**
+     * 苹果风分段控件：一个跟随式指示器 + 可长按拖动。
+     *
+     * 指示器是独立的一层绝对定位胶囊，位置与宽度按当前项的实测盒子写进
+     * --ts-seg-x / --ts-seg-w，所以文字宽度变化（中英文切换）会自动跟着。
+     *
+     * 交互：
+     *  - 点击某一项 → 指示器由 CSS 过渡滑过去（280ms，轻微过冲后收住）；
+     *  - 在控件上按住并横向拖动 → 指示器脱离选中项跟着指针走，并按拖动距离
+     *    横向拉伸（离得越远拉得越长，最多 18%），像一块被拽着的橡皮；
+     *  - 松手 → 吸附到指针下方那一项，位置/宽度/拉伸三条弹簧同一节奏收敛，
+     *    并把松手瞬间的指针速度带进去，运动不断档。
+     *
+     * 拖动与回弹期间不 setState，只写 CSS 变量；由 JS 弹簧全程接管指示器，
+     * 即使松手提交了新选中项，选中项变化触发的定位 effect 也不会再用 CSS 过渡
+     * 抢方向盘。父组件重渲染（时钟、悬停提示等）不会重建定位 effect，正在
+     * 进行的跟手拖动不会被中途套上过渡。
+     */
+    function SegmentedTabs(props) {
+      const items = Array.isArray(props.items) ? props.items : [];
+      const value = props.value;
+      const onChange = typeof props.onChange === 'function' ? props.onChange : undefined;
+      const label = typeof props.label === 'string' ? props.label : '';
+      const rootRef = React.useRef(null);
+      const indicatorRef = React.useRef(null);
+      const dragRef = React.useRef(null);
+      const frameRef = React.useRef(0);
+      // JS 弹簧正在驱动指示器（拖动中或回弹中）：此期间选中项变化不再走 CSS 滑行。
+      const springOwnedRef = React.useRef(false);
+      // 拖动松手提交的新选中项 id；这次 value 变化由弹簧自己收尾。
+      const springCommitRef = React.useRef(null);
+      // 拖动阶段最后写入的拉伸量/位置/宽度/指针速度。settle 从这里接着弹，
+      // 不依赖 DOM 读回（父组件重渲染可能替换指示器节点，新节点上行内变量是空的）。
+      const dragScaleRef = React.useRef(1);
+      const dragXRef = React.useRef(0);
+      const dragWRef = React.useRef(0);
+      const dragVxRef = React.useRef(0);
+      // 是否已经完成首次定位（首帧直接落位，不做滑入动画）。
+      const placedRef = React.useRef(false);
+      /*
+       * 最新 props 的镜像：事件监听只挂一次，从 ref 里读当前值。
+       */
+      const latestRef = React.useRef({ items, value, onChange });
+      latestRef.current = { items, value, onChange };
+
+      // items 每次父组件渲染都是新数组；按内容压成键，内容不变就不重跑定位 effect。
+      const itemsKey = items.map((item) => `${item.id}\u0001${item.label}`).join('\u0002');
+
+      const stopSpring = () => {
+        if (frameRef.current !== 0) {
+          window.cancelAnimationFrame(frameRef.current);
+          frameRef.current = 0;
+        }
+      };
+
+      /** 量出第 index 项在控件内的左偏移与宽度，写到指示器上。 */
+      const place = React.useCallback((index, animate) => {
+        const root = rootRef.current;
+        const indicator = indicatorRef.current;
+        if (root === null || indicator === null) return;
+        const buttons = root.querySelectorAll('.ts-seg-btn');
+        const button = buttons[index];
+        if (button === undefined) return;
+        const box = button.getBoundingClientRect();
+        /*
+         * offsetLeft 本身就是相对 offsetParent 的 **padding box** 边缘算的，
+         * 而指示器 position:absolute; left:0 的原点也是 padding box 的左上角，
+         * 两者同一基准，直接取用即可。多减一个 border/padding 会让它整体左移。
+         */
+        const offsetX = button.offsetLeft;
+        indicator.style.setProperty('--ts-seg-x', `${offsetX.toFixed(2)}px`);
+        indicator.style.setProperty('--ts-seg-w', `${box.width.toFixed(2)}px`);
+        // 同步给 settle 的起点，避免下一次拖拽从旧位置起跳。
+        dragXRef.current = offsetX;
+        dragWRef.current = box.width;
+        if (!animate) {
+          // 首帧不要动画：否则从 0 宽度滑进来，看起来像加载抖动。
+          const previous = indicator.style.transition;
+          indicator.style.transition = 'none';
+          // 强制一次样式计算，让 none 生效后再恢复。
+          void indicator.offsetWidth;
+          indicator.style.transition = previous;
+        }
+      }, []);
+
+      // 选中项、文字或尺寸变化时重新定位。ResizeObserver 覆盖「面板宽度变了、
+      // 文字换行导致按钮变宽」这类情况。
+      React.useEffect(() => {
+        const root = rootRef.current;
+        if (root === null) return undefined;
+        const indexOfValue = () => Math.max(0, latestRef.current.items.findIndex((item) => item.id === latestRef.current.value));
+        if (!placedRef.current) {
+          placedRef.current = true;
+          place(indexOfValue(), false);
+        } else {
+          const commitId = springCommitRef.current;
+          springCommitRef.current = null;
+          if (springOwnedRef.current && commitId === value) {
+            // 拖动松手提交的选中项：settle 的弹簧已经在飞向目标，不用 CSS 过渡插手。
+          } else {
+            if (springOwnedRef.current) {
+              // 上一段回弹还没收完就点了别项：停掉弹簧，交回 CSS 滑行。
+              stopSpring();
+              springOwnedRef.current = false;
+              dragScaleRef.current = 1;
+              indicatorRef.current?.style.setProperty('--ts-seg-scale', '1');
+            }
+            root.classList.add('ts-seg-glide');
+            place(indexOfValue(), true);
+          }
+        }
+        const observer = new ResizeObserver(() => {
+          if (springOwnedRef.current) return;
+          place(indexOfValue(), false);
+        });
+        observer.observe(root);
+        return () => observer.disconnect();
+      }, [value, itemsKey, place]);
+
+      React.useEffect(() => () => stopSpring(), []);
+
+      /** 松手：吸附到最近一项，位置、宽度、拉伸量一起弹簧收敛。 */
+      const settle = (targetIndex) => {
+        const indicator = indicatorRef.current;
+        const root = rootRef.current;
+        if (indicator === null || root === null) return;
+        stopSpring();
+        root.classList.remove('ts-seg-glide');
+        springOwnedRef.current = true;
+        const buttons = root.querySelectorAll('.ts-seg-btn');
+        const button = buttons[targetIndex];
+        if (button === undefined) {
+          springOwnedRef.current = false;
+          return;
+        }
+        const targetX = button.offsetLeft;
+        const targetW = button.getBoundingClientRect().width;
+
+        // 起点：拖动阶段最后写入的值（不读 DOM，节点可能已被替换）。
+        const fromX = Number.isFinite(dragXRef.current) ? dragXRef.current : targetX;
+        const fromW = Number.isFinite(dragWRef.current) && dragWRef.current > 0
+          ? dragWRef.current
+          : targetW;
+        const fromScale = Number.isFinite(dragScaleRef.current) && dragScaleRef.current > 0
+          ? dragScaleRef.current
+          : 1;
+
+        /*
+         * ζ 取 0.78：位置与宽度稳稳滑到位，只留约 1–2px 的轻微过冲；
+         * 拉伸量仍用低阻尼（0.3）来回荡出果冻感。两者共用同一组刚度与收敛时刻。
+         * 位置弹簧承接松手瞬间的指针速度（取一半、封顶 240px/s），让手势与吸附
+         * 连成一段运动，同时不至于甩过头。
+         */
+        const stiffness = 210;
+        const posDamping = 2 * Math.sqrt(stiffness) * 0.78;
+        const scaleDamping = 2 * Math.sqrt(stiffness) * 0.3;
+
+        let x = fromX;
+        let w = fromW;
+        let scale = fromScale;
+        let vx = Math.max(-240, Math.min(240, dragVxRef.current * 0.5));
+        let vw = 0;
+        let vs = 0;
+        dragVxRef.current = 0;
+        let last = window.performance.now();
+        const step = 1 / 240;
+
+        const tick = (now) => {
+          let elapsed = (now - last) / 1000;
+          last = now;
+          if (elapsed > 0.05) elapsed = 0.05;
+          let remaining = elapsed;
+          while (remaining > 0) {
+            const dt = Math.min(step, remaining);
+            remaining -= dt;
+            vx += (-stiffness * (x - targetX) - posDamping * vx) * dt;
+            vw += (-stiffness * (w - targetW) - posDamping * vw) * dt;
+            vs += (-stiffness * (scale - 1) - scaleDamping * vs) * dt;
+            x += vx * dt;
+            w += vw * dt;
+            scale += vs * dt;
+          }
+          const done = Math.abs(x - targetX) < 0.4 && Math.abs(vx) < 4
+            && Math.abs(w - targetW) < 0.4 && Math.abs(vw) < 4
+            && Math.abs(scale - 1) < 0.004 && Math.abs(vs) < 0.04;
+          if (done) {
+            // 收尾写死到目标值，避免停在亚像素上。
+            indicator.style.setProperty('--ts-seg-x', `${targetX.toFixed(2)}px`);
+            indicator.style.setProperty('--ts-seg-w', `${targetW.toFixed(2)}px`);
+            indicator.style.setProperty('--ts-seg-scale', '1');
+            dragXRef.current = targetX;
+            dragWRef.current = targetW;
+            dragScaleRef.current = 1;
+            frameRef.current = 0;
+            springOwnedRef.current = false;
+            springCommitRef.current = null;
+            return;
+          }
+          indicator.style.setProperty('--ts-seg-x', `${x.toFixed(2)}px`);
+          indicator.style.setProperty('--ts-seg-w', `${Math.max(1, w).toFixed(2)}px`);
+          indicator.style.setProperty('--ts-seg-scale', scale.toFixed(4));
+          frameRef.current = window.requestAnimationFrame(tick);
+        };
+        frameRef.current = window.requestAnimationFrame(tick);
+      };
+
+      React.useEffect(() => {
+        const root = rootRef.current;
+        const indicator = indicatorRef.current;
+        if (root === null || indicator === null) return undefined;
+        const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+
+        const indexAt = (clientX) => {
+          const buttons = root.querySelectorAll('.ts-seg-btn');
+          for (let i = 0; i < buttons.length; i += 1) {
+            const box = buttons[i].getBoundingClientRect();
+            if (clientX >= box.left && clientX <= box.right) return i;
+          }
+          // 拖出边界：贴到最近的一端，而不是跳回原处。
+          const first = buttons[0]?.getBoundingClientRect();
+          const last = buttons[buttons.length - 1]?.getBoundingClientRect();
+          if (first === undefined || last === undefined) return -1;
+          return clientX < first.left ? 0 : buttons.length - 1;
+        };
+
+        const onPointerDown = (event) => {
+          if (event.button !== 0) return;
+          if (reduceMotion()) return;
+          // 只响应按下在按钮上的手势；点控件空白处不拖。
+          if (event.target?.closest?.('.ts-seg-btn') === null) return;
+          const rootBox = root.getBoundingClientRect();
+          const style = getComputedStyle(root);
+          const padLeft = parseFloat(style.paddingLeft) || 0;
+          const padRight = parseFloat(style.paddingRight) || 0;
+          dragRef.current = {
+            id: event.pointerId,
+            // 坐标系：--ts-seg-x 相对 padding box，指针坐标先减掉 border 与左 padding。
+            contentLeft: rootBox.left + root.clientLeft + padLeft,
+            usable: root.clientWidth - padLeft - padRight,
+            baseWidth: 0,
+            moved: false,
+            startX: event.clientX,
+            lastX: event.clientX,
+            lastT: event.timeStamp,
+            vx: 0,
+          };
+          /*
+           * 这里**不能**立刻 setPointerCapture：捕获之后浏览器会把后续的 click
+           * 派发到捕获元素（root），按钮自己的 onClick 就再也收不到，表现就是
+           * 「只能拖、点不动」。改为等真的开始移动（moved）再捕获，单纯点一下仍走原生 click。
+           */
+        };
+
+        const onPointerMove = (event) => {
+          const drag = dragRef.current;
+          if (drag === null || drag.id !== event.pointerId) return;
+          const dx = event.clientX - drag.startX;
+          if (!drag.moved && Math.abs(dx) < 3) return;
+          if (!drag.moved) {
+            drag.moved = true;
+            // 确认是拖动之后才捕获指针：这样拖到控件外也不会丢事件，
+            // 而单纯点击时不会被捕获、click 仍落在按钮上。
+            // 某些环境（指针已释放、合成事件）会抛 InvalidStateError，捕获失败
+            // 不影响拖动本身，所以吞掉异常继续。
+            try { root.setPointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
+            // 拖动期间由 JS 接管：停掉回弹、关掉 CSS 滑行过渡。
+            stopSpring();
+            springOwnedRef.current = true;
+            springCommitRef.current = null;
+            root.classList.remove('ts-seg-glide');
+            drag.baseWidth = dragWRef.current > 0 ? dragWRef.current : 0;
+            drag.vx = 0;
+            drag.lastX = event.clientX;
+            drag.lastT = event.timeStamp;
+          }
+          const usable = drag.usable;
+          const baseWidth = drag.baseWidth;
+          if (!(baseWidth > 0) || !(usable > 0)) return;
+          /*
+           * 指示器的盒子宽度是 --ts-seg-w（不变），scaleX 以中心为原点放大，
+           * 所以视觉左边缘 = left - w·(s-1)/2。要让视觉中心跟着指针：
+           *   left = pointerX - w/2 + halfGrow
+           * 这里必须用**未拉伸**的宽度算中心，否则拉伸量会被重复计入位置，
+           * 表现就是「从最左拉到最右时，左边还往左偏」。
+           */
+          const stretch = 1 + Math.min(0.18, (Math.abs(dx) / usable) * 0.9);
+          const pointerX = event.clientX - drag.contentLeft;
+          const halfGrow = (baseWidth * (stretch - 1)) / 2;
+          const left = pointerX - baseWidth / 2 + halfGrow;
+          /*
+           * 夹取的是**视觉**边缘：
+           *   视觉左 = left - halfGrow ≥ 0
+           *   视觉右 = left + baseWidth + halfGrow ≤ usable
+           * 两边都把外扩量算进去，否则拉伸时会溢出控件（右侧最明显）。
+           */
+          const minLeft = halfGrow;
+          const maxLeft = usable - baseWidth - halfGrow;
+          const clamped = Math.max(minLeft, Math.min(Math.max(minLeft, maxLeft), left));
+          indicator.style.setProperty('--ts-seg-x', `${clamped.toFixed(2)}px`);
+          indicator.style.setProperty('--ts-seg-scale', stretch.toFixed(4));
+          // 采样指针速度（px/s），松手时交给位置弹簧当初始速度。
+          const dt = Math.max(1, event.timeStamp - drag.lastT) / 1000;
+          drag.vx = (event.clientX - drag.lastX) / dt;
+          drag.lastX = event.clientX;
+          drag.lastT = event.timeStamp;
+          dragVxRef.current = drag.vx;
+          // 记下来给 settle 用：它不能依赖 DOM 读回（节点可能被替换）。
+          dragScaleRef.current = stretch;
+          dragXRef.current = clamped;
+          dragWRef.current = baseWidth;
+        };
+
+        const onPointerUp = (event) => {
+          const drag = dragRef.current;
+          if (drag === null || drag.id !== event.pointerId) return;
+          dragRef.current = null;
+          // 同上：没有成功捕获过（或指针已失效）时会抛，吞掉即可。
+          try { root.releasePointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
+          if (!drag.moved) return;
+          // 松手前停顿超过 80ms：按静止松手处理，不带甩动速度。
+          if (event.timeStamp - drag.lastT > 80) dragVxRef.current = 0;
+          const index = indexAt(event.clientX);
+          const latest = latestRef.current;
+          const target = index >= 0 ? latest.items[index] : undefined;
+          const targetIndex = index >= 0 ? index : Math.max(0, latest.items.findIndex((item) => item.id === latest.value));
+          const commit = target !== undefined && target.id !== latest.value;
+          springCommitRef.current = commit ? target.id : null;
+          settle(targetIndex);
+          if (commit) latest.onChange?.(target.id);
+        };
+
+        root.addEventListener('pointerdown', onPointerDown);
+        root.addEventListener('pointermove', onPointerMove);
+        root.addEventListener('pointerup', onPointerUp);
+        root.addEventListener('pointercancel', onPointerUp);
+        return () => {
+          root.removeEventListener('pointerdown', onPointerDown);
+          root.removeEventListener('pointermove', onPointerMove);
+          root.removeEventListener('pointerup', onPointerUp);
+          root.removeEventListener('pointercancel', onPointerUp);
+        };
+        // 只挂一次：内部从 latestRef 读最新的 items / value / onChange，
+        // 避免父组件重渲染时把进行中的拖动打断。
+      }, []);
+
+      return h('div', {
+        ref: rootRef,
+        className: 'ts-seg',
+        role: 'tablist',
+        'aria-label': label,
+      },
+        h('span', { ref: indicatorRef, className: 'ts-seg-indicator', 'aria-hidden': 'true' }),
+        ...items.map((item) => h('button', {
+          key: item.id,
+          type: 'button',
+          role: 'tab',
+          'aria-selected': value === item.id ? 'true' : 'false',
+          className: `ts-seg-btn${value === item.id ? ' ts-seg-btn-on' : ''}`,
+          onClick: () => onChange?.(item.id),
+        }, item.label)),
+      );
+    }
+
+    /**
+     * 设置浮层里的一行开关：左边文字、右边胶囊。
+     * 用 role="switch" 而不是 checkbox：读屏会念「开关，已打开」。
+     */
+    function EffectToggle(props) {
+      const checked = props.checked === true;
+      return h('div', { className: 'ts-pop-row' },
+        h('div', { className: 'ts-pop-row-main' },
+          h('span', { className: 'ts-pop-label' }, props.label),
+          props.hint === undefined || props.hint === null
+            ? null
+            : h('span', { className: 'ts-pop-hint' }, props.hint),
+        ),
+        h('button', {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': checked ? 'true' : 'false',
+          'aria-label': props.label,
+          className: `ts-toggle${checked ? ' ts-toggle-on' : ''}`,
+          onClick: () => props.onChange?.(!checked),
+        }, h('span', { className: 'ts-toggle-knob', 'aria-hidden': 'true' })),
+      );
+    }
 
     /** 提醒条上的「充值」：直接打开官方充值页，插件不代填、不代收。 */
     function openOfficialTopUp(topUpUrl) {
@@ -2796,6 +3997,19 @@ body:not([data-ds-dark-theme]) .tstip {
       );
     }
 
+    function IconCheck() {
+      return h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('path', { d: 'M3.4 8.6 6.4 11.5 12.6 4.7' }),
+      );
+    }
+
+    function IconCross() {
+      return h('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: '1.7', strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('path', { d: 'M4.2 4.2 11.8 11.8' }),
+        h('path', { d: 'M11.8 4.2 4.2 11.8' }),
+      );
+    }
+
     function IconSettings() {
       return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: '1.85', strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
         h('circle', { cx: '12', cy: '12', r: '3' }),
@@ -2813,6 +4027,30 @@ body:not([data-ds-dark-theme]) .tstip {
       return h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: '1.85', strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
         h('circle', { cx: '12', cy: '12', r: '8.5', opacity: '0.26' }),
         h('path', { d: 'M8.5 7.4 12 12l3.5-4.6M12 12v5.4M9.1 14.5h5.8' }),
+      );
+    }
+
+    /**
+     * 设置主页面侧栏里「花费」那一项的导航图标（钱包线性标记，与原来自绘的
+     * 图标同一笔画）。走官方 settings.section.icon 槽位渲染，尺寸由宿主传入，
+     * 颜色跟随所在行的 currentColor。
+     */
+    function SettingsSectionIcon(props) {
+      const size = Number.isFinite(props?.size) && props.size > 0 ? props.size : 16;
+      return h('svg', {
+        viewBox: '0 0 16 16',
+        width: size,
+        height: size,
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: '1.25',
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('path', { d: 'M2.1 4.6c0-.9.7-1.6 1.6-1.6h8.6c.9 0 1.6.7 1.6 1.6v1H2.1z' }),
+        h('path', { d: 'M2.1 4.6v6.8c0 .9.7 1.6 1.6 1.6h8.6c.9 0 1.6-.7 1.6-1.6V6.9' }),
+        h('path', { d: 'M13.9 6.9h-2.6c-.8 0-1.4.6-1.4 1.3s.6 1.3 1.4 1.3h2.6z' }),
       );
     }
 
@@ -2914,7 +4152,8 @@ body:not([data-ds-dark-theme]) .tstip {
       render() {
         if (this.state.error !== null) {
           const message = this.state.error instanceof Error ? this.state.error.message : String(this.state.error);
-          return h('div', { className: 'tsb tsb-error' }, `花费插件渲染失败：${message}`);
+          const t = typeof this.props.t === 'function' ? this.props.t : (key) => key;
+          return h('div', { className: 'tsb tsb-error' }, t('renderFailed').replace('{msg}', message));
         }
         return this.props.children;
       }
@@ -2953,7 +4192,6 @@ body:not([data-ds-dark-theme]) .tstip {
       const now = useNow(35_000);
       const peak = React.useMemo(() => peakState(now), [now]);
       const view = balanceView(account, t);
-      const line = peakLine(peak, now, t);
       const wide = props.wide !== false;
       const today = useTodaySpend(wide);
       const period = peak.kind === 'off' ? t('offPeak') : t('peak');
@@ -2991,13 +4229,14 @@ body:not([data-ds-dark-theme]) .tstip {
             : null,
           h('span', { className: 'tsb-spacer' }),
           today !== null && today.total > 0
-            ? h('span', { className: 'tsb-today' }, `${t('today')} `, h('b', {}, fmtTokens(today.total)))
+            ? h('span', { className: 'tsb-today' }, `${t('today')} `,
+                h('b', null, h(FlipNumber, { text: fmtTokens(today.total) })))
             : null,
           h('span', { className: `tsb-badge ${peak.kind === 'off' ? 'tsb-badge-off' : 'tsb-badge-peak'}` },
             peak.kind === 'off' ? t('peakDiscount') : t('peak'),
           ),
         ),
-        h('div', { className: 'tsb-peak' }, line),
+        h('div', { className: 'tsb-peak' }, peakLineNode(peak, now, t)),
         h(PeakTimeline, { t, now, peak, compact: true }),
         lowBalance !== null
           ? h(LowBalanceBanner, {
@@ -3026,12 +4265,13 @@ body:not([data-ds-dark-theme]) .tstip {
       const peak = props.peak;
       const account = useAccountStore(store);
       const view = balanceView(account, t);
-      const line = peakLine(peak, now, t);
       const priceSummaryTip = buildPricePopover(peak, props.today, t);
 
       const renderBalance = () => {
         if (!view.signedIn) return h('div', { className: 'ts-account-balance ts-account-balance-muted' }, t('balanceSignedOut'));
-        if (view.wallets !== undefined) return h('div', { className: 'ts-account-balance' }, view.amount);
+        if (view.wallets !== undefined) {
+          return h('div', { className: 'ts-account-balance' }, h(FlipNumber, { text: view.amount }));
+        }
         if (view.loading) return h('div', { className: 'ts-account-balance ts-account-balance-muted' }, t('balanceLoading'));
         const label = t('balanceUnavailable');
         return h('div', { className: 'ts-account-balance ts-account-balance-muted' },
@@ -3067,49 +4307,39 @@ body:not([data-ds-dark-theme]) .tstip {
           ),
         ),
         h('div', { className: 'ts-account-timeline' },
-          h('div', { className: 'ts-account-countdown' }, line),
+          h('div', { className: 'ts-account-countdown' }, peakLineNode(peak, now, t)),
           h(PeakTimeline, { t, tip, now, peak }),
         ),
       );
     }
 
-    /** 官方价目 Bento 卡：两模型 × 三项 × 峰/谷两列。 */
-    function TariffPricingCard(props) {
-      const t = props.t;
-      const peak = props.peak;
-      return h('div', { className: `ts-card ts-util-card${props.pulse ? ' ts-card-pulse' : ''}` },
-        h('div', null,
-          h('div', { className: 'ts-util-head', style: { marginBottom: '12px' } },
-            h('span', { className: 'ts-util-title' }, t('priceTitle')),
-            h('span', { className: 'ts-util-chip' }, t('priceUnit')),
-          ),
-          h(PriceTable, { t, peak }),
-        ),
-        h('div', { className: 'ts-util-foot' },
-          t('priceSource').replace('{date}', PRICING.retrieved),
-          peak.coverageYear === null ? ` · ${t('holidayUncovered')}` : '',
-        ),
-      );
+    /**
+     * 让条件渲染的浮层在关闭时多留一会儿，好播放退场动画。
+     *
+     * 返回 { mounted, leaving }：open 变 false 后 mounted 仍为 true 且 leaving
+     * 为 true，等 duration 毫秒后才真正卸载并复位 leaving。
+     * 在这段时间里把 `ts-float-leaving`（或对应类）挂到浮层上即可。
+     */
+    function usePresence(open, duration) {
+      const [mounted, setMounted] = React.useState(open);
+      const [leaving, setLeaving] = React.useState(false);
+      React.useEffect(() => {
+        if (open) {
+          setMounted(true);
+          setLeaving(false);
+          return undefined;
+        }
+        if (!mounted) return undefined;
+        setLeaving(true);
+        const timer = window.setTimeout(() => {
+          setMounted(false);
+          setLeaving(false);
+        }, duration);
+        return () => window.clearTimeout(timer);
+      }, [open, mounted, duration]);
+      return { mounted, leaving };
     }
 
-    /** 低余额提醒 Bento 卡：最低余额阈值配置与状态。 */
-    function LowBalanceCard(props) {
-      const t = props.t;
-      const settings = props.settings ?? { threshold: 0, dismissed: '' };
-      const active = settings.threshold > 0;
-      return h('div', { className: `ts-card ts-util-card${props.pulse ? ' ts-card-pulse' : ''}` },
-        h('div', null,
-          h('div', { className: 'ts-util-head', style: { marginBottom: '12px' } },
-            h('span', { className: 'ts-util-title' }, t('lowSettingsTitle')),
-            h('span', { className: `ts-util-chip${active ? ' ts-util-chip-on' : ''}` },
-              active ? t('lowAlertOn').replace('{n}', String(settings.threshold)) : t('lowAlertOff'),
-            ),
-          ),
-          h(LowBalanceSettings, { t, settings, inputRef: props.inputRef }),
-        ),
-        h('div', { className: 'ts-util-foot' }, t('lowSettingsNote')),
-      );
-    }
 
     function TokenSpendPage({ t, store, tip }) {
       const [data, setData] = React.useState(null);
@@ -3118,18 +4348,41 @@ body:not([data-ds-dark-theme]) .tstip {
       const [selected, setSelected] = React.useState(null);
       const [heatFocused, setHeatFocused] = React.useState(false);
       const [hover, setHover] = React.useState(null);
+      // 浮窗退场中的标记：hover 已清空但元素还要留 150ms 播退场动画。
+      const [hoverLeaving, setHoverLeaving] = React.useState(false);
       const [heatMetric, setHeatMetric] = React.useState('total');
-      const [pulseUtil, setPulseUtil] = React.useState(false);
+      const [settingsOpen, setSettingsOpen] = React.useState(false);
+      // 关闭后多留 160ms 播退场动画（150ms 动画 + 一点余量）。
+      const settingsPresence = usePresence(settingsOpen, 160);
+      /*
+       * 刷新按钮的结果反馈：'ok' | 'fail' | null。
+       * 成功后短暂变成绿色对号、失败变成红色叉号，随后自动回到普通刷新图标。
+       * 由 flashRefreshOutcome 统一置位并排一个 1.6 秒的复位定时器。
+       */
+      const [refreshOutcome, setRefreshOutcome] = React.useState(null);
       const lowSettings = useLowBalanceSettings();
-      const now = useNow(15_000);
-      const peak = React.useMemo(() => peakState(now), [now]);
+      const effects = useEffectsSettings();
+      const { now, peak } = usePeakClock();
       const cardRef = React.useRef(null);
-      const utilityRef = React.useRef(null);
+      const settingsRef = React.useRef(null);
       const thresholdInputRef = React.useRef(null);
-      const pulseTimerRef = React.useRef(null);
+      // 整页根节点：卡片的边缘压感靠它做事件委托。
+      const pageRef = React.useRef(null);
+      useEdgePressure(pageRef, effects.cardPress);
+      const refreshBtnRef = useJellyDrag({ enabled: effects.jellyDrag });
+      const settingsBtnRef = useJellyDrag({ enabled: effects.jellyDrag });
+      const staleTimerRef = React.useRef(null);
+      const refreshOutcomeTimerRef = React.useRef(null);
+      const hoverTimerRef = React.useRef(null);
+      const loadSeqRef = React.useRef(0);
+      const inFlightRef = React.useRef(false);
+      const lastLoadedAtRef = React.useRef(0);
 
       React.useEffect(() => () => {
-        if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+        if (staleTimerRef.current !== null) window.clearTimeout(staleTimerRef.current);
+        if (refreshOutcomeTimerRef.current !== null) window.clearTimeout(refreshOutcomeTimerRef.current);
+        if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+        loadSeqRef.current += 1;
       }, []);
 
       // 页面上所有悬停说明都走同一只浮窗（原生 title 不能设计、也不跟主题）。
@@ -3138,53 +4391,124 @@ body:not([data-ds-dark-theme]) .tstip {
         onMouseLeave: () => tip.hide(),
       });
 
-      const load = React.useCallback(async (force) => {
-        setLoading(true);
+      const applySummary = React.useCallback((body) => {
         setError(null);
+        setData(body);
+        setSelected((prev) => {
+          const list = Array.isArray(body.days) ? body.days : [];
+          if (prev !== null && list.some((day) => day.date === prev)) return prev;
+          const used = list.filter((day) => countersOf(day).total > 0);
+          if (used.length > 0) return used[used.length - 1].date;
+          return list.length > 0 ? list[list.length - 1].date : null;
+        });
+      }, []);
+
+      /**
+       * 刷新按钮的结果反馈：成功后短暂显示绿色对号，失败显示红色叉号。
+       * 每次重新吸收结果时重置定时器，连点也只亮最后一次。
+       */
+      const flashRefreshOutcome = React.useCallback((ok) => {
+        setRefreshOutcome(ok ? 'ok' : 'fail');
+        if (refreshOutcomeTimerRef.current !== null) window.clearTimeout(refreshOutcomeTimerRef.current);
+        refreshOutcomeTimerRef.current = window.setTimeout(() => {
+          refreshOutcomeTimerRef.current = null;
+          setRefreshOutcome(null);
+        }, 1600);
+      }, []);
+
+      const load = React.useCallback(async (force, silent) => {
+        const seq = loadSeqRef.current + 1;
+        loadSeqRef.current = seq;
+        inFlightRef.current = true;
+        if (staleTimerRef.current !== null) {
+          window.clearTimeout(staleTimerRef.current);
+          staleTimerRef.current = null;
+        }
+        if (!silent) {
+          setLoading(true);
+          setError(null);
+          // 新一轮刷新开始：先收掉上一次的对号/叉号，让位给旋转图标。
+          setRefreshOutcome(null);
+        }
         try {
-          const body = await getJson(`/token-spend/summary${force ? '?refresh=1' : ''}`);
-          setData(body);
-          setSelected((prev) => {
-            const list = Array.isArray(body.days) ? body.days : [];
-            if (prev !== null && list.some((day) => day.date === prev)) return prev;
-            const used = list.filter((day) => countersOf(day).total > 0);
-            if (used.length > 0) return used[used.length - 1].date;
-            return list.length > 0 ? list[list.length - 1].date : null;
-          });
-          // SWR：陈旧数据已经先上了屏，后台的重算完成后把数字悄悄换掉，
-          // 不再让用户盯着加载态等一轮全量折叠。
+          const body = await getJson(`/token-spend/summary${force ? '?refresh=1' : ''}`, t);
+          if (seq !== loadSeqRef.current) return;
+          applySummary(body);
+          lastLoadedAtRef.current = Date.now();
+          if (!silent) flashRefreshOutcome(true);
+          // Host 已经在后台重算，延迟后取一次普通 summary（不带 refresh=1）即可；
+          // 若这次仍 stale 就接受它，不再循环追打，最多补取一次。
           if (body.stale === true) {
-            void getJson('/token-spend/summary?refresh=1')
-              .then((fresh) => {
-                if (!fresh || fresh.ok !== true) return;
-                setData(fresh);
-                setSelected((prev) => {
-                  const list = Array.isArray(fresh.days) ? fresh.days : [];
-                  if (prev !== null && list.some((day) => day.date === prev)) return prev;
-                  return prev;
-                });
-              })
-              .catch(() => {});
+            staleTimerRef.current = window.setTimeout(() => {
+              staleTimerRef.current = null;
+              if (seq !== loadSeqRef.current) return;
+              void getJson('/token-spend/summary')
+                .then((fresh) => {
+                  if (seq !== loadSeqRef.current || !fresh || fresh.ok !== true) return;
+                  applySummary(fresh);
+                  lastLoadedAtRef.current = Date.now();
+                })
+                .catch(() => {});
+            }, STALE_RETRY_MS);
           }
         } catch (failure) {
-          setError(String(failure?.message ?? failure));
+          if (seq !== loadSeqRef.current) return;
+          if (!silent) {
+            setError(String(failure?.message ?? failure));
+            flashRefreshOutcome(false);
+          }
         } finally {
-          setLoading(false);
+          if (seq === loadSeqRef.current) {
+            inFlightRef.current = false;
+            if (!silent) setLoading(false);
+          }
         }
-      }, []);
+      }, [applySummary, flashRefreshOutcome]);
 
       React.useEffect(() => {
         load(false);
       }, [load]);
 
-      const jumpToUtility = () => {
-        utilityRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        setPulseUtil(false);
-        queueMicrotask(() => setPulseUtil(true));
-        if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
-        pulseTimerRef.current = window.setTimeout(() => setPulseUtil(false), 1200);
-        window.setTimeout(() => thresholdInputRef.current?.focus?.({ preventScroll: true }), 260);
-      };
+      React.useEffect(() => {
+        const maybeReload = () => {
+          if (document.visibilityState !== 'visible') return;
+          if (inFlightRef.current) return;
+          if (lastLoadedAtRef.current === 0) return;
+          if (Date.now() - lastLoadedAtRef.current < PAGE_REFRESH_MS) return;
+          void load(false, true);
+        };
+        document.addEventListener('visibilitychange', maybeReload);
+        window.addEventListener('focus', maybeReload);
+        return () => {
+          document.removeEventListener('visibilitychange', maybeReload);
+          window.removeEventListener('focus', maybeReload);
+        };
+      }, [load]);
+
+      // 设置浮层：点按钮开关，点外面或按 Esc 关闭。焦点先给浮层里的第一个控件，
+      // 关闭后交还按钮，键盘用户不会掉到页面开头。
+      React.useEffect(() => {
+        if (!settingsOpen) return undefined;
+        const onPointerDown = (event) => {
+          const root = settingsRef.current;
+          if (root === null) return;
+          if (root.contains(event.target)) return;
+          setSettingsOpen(false);
+        };
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setSettingsOpen(false);
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown);
+        const focusTimer = window.setTimeout(() => {
+          thresholdInputRef.current?.focus?.({ preventScroll: true });
+        }, 120);
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true);
+          document.removeEventListener('keydown', onKeyDown);
+          window.clearTimeout(focusTimer);
+        };
+      }, [settingsOpen]);
 
       const days = React.useMemo(() => (Array.isArray(data?.days) ? data.days : []), [data]);
       const totals = React.useMemo(() => countersOf(data?.totals), [data]);
@@ -3203,15 +4527,6 @@ body:not([data-ds-dark-theme]) .tstip {
             data.duplicates > 0 ? t('merged').replace('{n}', fmtInt(data.duplicates)) : '',
             retainedDecor,
           ].filter((part) => part.length > 0).join(' · ');
-      const statusText = data === null
-        ? null
-        : data.stale === true
-          ? t('refreshingShort')
-          : t('lastUpdated').replace('{time}', fmtTime(data.generatedAt));
-      const statusDetailTip = data !== null && data.stale === true
-        ? { head: t('revalidating').replace('{time}', fmtTime(data.generatedAt)) }
-        : null;
-
       const budget = data?.budget && typeof data.budget === 'object' ? data.budget : { tokens: 0, source: 'auto' };
       const budgetTokens = Number.isFinite(budget.tokens) ? budget.tokens : 0;
       const todayBlock = data?.today && typeof data.today === 'object'
@@ -3220,8 +4535,8 @@ body:not([data-ds-dark-theme]) .tstip {
       const todayDelta = fmtDelta(todayBlock.total, todayBlock.previous);
       // The budget is a day budget, so the bar tracks today rather than all time.
       const rawBudgetRatio = budgetTokens > 0 ? todayBlock.total / budgetTokens : 0;
-      const budgetRatio = Math.min(1, rawBudgetRatio);
-      const budgetBarWidth = todayBlock.total > 0 ? Math.max(2, Math.round(budgetRatio * 100)) : 0;
+      // 条宽封顶（超过 100% 也只能铺满），但文案不封顶：超支要看得见。
+      const budgetBarWidth = todayBlock.total > 0 ? Math.max(2, Math.min(100, Math.round(rawBudgetRatio * 100))) : 0;
       const budgetFillClass = rawBudgetRatio >= 1 ? 'ts-bar-fill ts-bar-fill-over'
         : rawBudgetRatio >= 0.85 ? 'ts-bar-fill ts-bar-fill-warn'
         : 'ts-bar-fill';
@@ -3252,8 +4567,13 @@ body:not([data-ds-dark-theme]) .tstip {
         return max;
       }, [days, heatMetric]);
 
-      const window = React.useMemo(() => heatWindow(days), [days]);
-      const grid = React.useMemo(() => buildGrid(window), [window]);
+      // 名字不能叫 window：它会遮蔽全局 window，让同一作用域里任何 render 期的
+      // window.xxx 直接踩 TDZ。
+      const heat = React.useMemo(() => heatWindow(days), [days]);
+      const grid = React.useMemo(
+        () => buildGrid(heat, (month) => t('monthLabel').replace('{m}', String(month))),
+        [heat, t],
+      );
 
       const dayMap = React.useMemo(() => {
         const map = new Map();
@@ -3263,13 +4583,13 @@ body:not([data-ds-dark-theme]) .tstip {
         return map;
       }, [days]);
 
-      // "7-day average" is a calendar average: quiet days count as zero, so a
-      // week with two busy days is not reported as a busy week.
+      // "7-day average" is a calendar average: quiet days count as zero.
+      // 今天尚未走完，不计入均值：取截至昨天的 7 个完整日，上午打开也不会系统性偏低。
       const avg7 = React.useMemo(() => {
         const end = new Date();
         end.setHours(0, 0, 0, 0);
         let sum = 0;
-        for (let offset = 0; offset < 7; offset += 1) {
+        for (let offset = 1; offset <= 7; offset += 1) {
           const date = new Date(end);
           date.setDate(end.getDate() - offset);
           sum += (dayMap.get(dateKey(date)) ?? emptyCounters()).total;
@@ -3292,6 +4612,12 @@ body:not([data-ds-dark-theme]) .tstip {
         [dayMap, selected],
       );
 
+      // 四段之和可能不等于后端 total，构成条的分母统一用四段之和，保证占比自洽。
+      const compositionPartsTotal = React.useMemo(
+        () => COMPOSITION.reduce((sum, entry) => sum + (selectedCounters[entry.key] ?? 0), 0),
+        [selectedCounters],
+      );
+
       /** Where the selected day's tokens went, largest slice first. */
       const composition = React.useMemo(() => {
         const labels = {
@@ -3300,7 +4626,7 @@ body:not([data-ds-dark-theme]) .tstip {
           output: t('outputTokens'),
           cacheWrite: t('cacheWrite'),
         };
-        const total = selectedCounters.total;
+        const total = compositionPartsTotal;
         return COMPOSITION
           .map((entry) => ({
             key: entry.key,
@@ -3310,7 +4636,7 @@ body:not([data-ds-dark-theme]) .tstip {
             share: total > 0 ? (selectedCounters[entry.key] ?? 0) / total : 0,
           }))
           .filter((entry) => entry.value > 0);
-      }, [selectedCounters, t]);
+      }, [selectedCounters, compositionPartsTotal, t]);
 
       /** The last 14 calendar days, empty days included, ending today. */
       const trend = React.useMemo(() => {
@@ -3338,6 +4664,14 @@ body:not([data-ds-dark-theme]) .tstip {
         return sum;
       }, [trend]);
 
+      // 今日尚未走完，趋势日均只用此前 13 个完整日；顶部 14 日总量仍含今日。
+      const trendAvg = React.useMemo(() => {
+        if (trend.length <= 1) return 0;
+        let sum = 0;
+        for (let index = 0; index < trend.length - 1; index += 1) sum += trend[index].total;
+        return sum / (trend.length - 1);
+      }, [trend]);
+
       const selectedSessions = React.useMemo(() => {
         if (selected === null) return [];
         const list = Array.isArray(data?.sessions) ? data.sessions : [];
@@ -3357,21 +4691,32 @@ body:not([data-ds-dark-theme]) .tstip {
       const modelRows = React.useMemo(() => {
         const source = selectedDay?.models;
         if (!Array.isArray(source)) return [];
-        return source
-          .map((entry) => ({
-            model: typeof entry?.model === 'string' && entry.model.length > 0 ? entry.model : 'unknown',
-            ...countersOf(entry),
-          }))
-          .filter((entry) => entry.total > 0)
-          .sort((a, b) => b.total - a.total);
+        // 同一个模型在日志里有多种写法（大小写、provider 前缀、日期后缀），按
+        // 展示名归并成一行，否则同一模型会占好几行、每行占比都偏小。统计口径
+        // （总量、占比）不变。
+        const merged = new Map();
+        for (const entry of source) {
+          const id = typeof entry?.model === 'string' && entry.model.length > 0 ? entry.model : 'unknown';
+          const counters = countersOf(entry);
+          if (counters.total <= 0) continue;
+          const label = displayModelName(id);
+          const key = label.toLowerCase();
+          const slot = merged.get(key);
+          if (slot === undefined) {
+            merged.set(key, { label, ...counters });
+            continue;
+          }
+          for (const field of Object.keys(counters)) slot[field] += counters[field];
+        }
+        return [...merged.values()].sort((a, b) => b.total - a.total);
       }, [selectedDay]);
 
       // Day stepping follows the calendar shown by the heatmap, not the sparse
       // list of days that happen to have usage: with a single recorded day the
       // arrows were both disabled and looked broken.
       const bounds = React.useMemo(
-        () => ({ start: window.firstMonday.getTime(), end: window.today.getTime() }),
-        [window],
+        () => ({ start: heat.firstMonday.getTime(), end: heat.today.getTime() }),
+        [heat],
       );
 
       const shiftDay = (key, delta) => {
@@ -3406,12 +4751,35 @@ body:not([data-ds-dark-theme]) .tstip {
       const TIP_GAP = 6;
       const TIP_MARGIN = 6;
 
+      /**
+       * 热力图悬停浮窗的进出场：出现时直接挂载（CSS 进场动画自动播），
+       * 消失时先标 leaving 播 140ms 退场，再真正清空。
+       */
+      const commitHover = (next) => {
+        if (hoverTimerRef.current !== null) {
+          window.clearTimeout(hoverTimerRef.current);
+          hoverTimerRef.current = null;
+        }
+        setHoverLeaving(false);
+        setHover(next);
+      };
+
+      const dismissHover = () => {
+        if (hoverTimerRef.current !== null) return;
+        setHoverLeaving(true);
+        hoverTimerRef.current = window.setTimeout(() => {
+          hoverTimerRef.current = null;
+          setHover(null);
+          setHoverLeaving(false);
+        }, 150);
+      };
+
       const showHover = (cellState, element) => {
         if (cellState.future) return;
         const hostBox = cardRef.current?.getBoundingClientRect?.();
         const box = element?.getBoundingClientRect?.();
         if (hostBox === undefined || box === undefined) {
-          setHover({ label: cellState.label, counters: countersOf(cellState.day), anchor: null });
+          commitHover({ label: cellState.label, counters: countersOf(cellState.day), anchor: null });
           return;
         }
         const half = TIP_WIDTH / 2;
@@ -3431,7 +4799,7 @@ body:not([data-ds-dark-theme]) .tstip {
           y = Math.min(Math.max(below, TIP_MARGIN), lowest);
         }
 
-        setHover({ label: cellState.label, counters: countersOf(cellState.day), anchor: { x, y } });
+        commitHover({ label: cellState.label, counters: countersOf(cellState.day), anchor: { x, y } });
       };
 
       const gridHasSelected = heatFocused
@@ -3454,9 +4822,9 @@ body:not([data-ds-dark-theme]) .tstip {
           'aria-pressed': isFocusedCell,
           'aria-label': `${cellState.key} · ${ariaValue}`,
           onMouseEnter: cellState.future ? undefined : (event) => showHover(cellState, event.currentTarget),
-          onMouseLeave: cellState.future ? undefined : () => setHover(null),
+          onMouseLeave: cellState.future ? undefined : () => dismissHover(),
           onFocus: cellState.future ? undefined : (event) => showHover(cellState, event.currentTarget),
-          onBlur: cellState.future ? undefined : () => setHover(null),
+          onBlur: cellState.future ? undefined : () => dismissHover(),
           onClick: (event) => {
             if (cellState.future) return;
             event.stopPropagation();
@@ -3470,12 +4838,12 @@ body:not([data-ds-dark-theme]) .tstip {
         });
       };
 
-      const heatMetrics = [
+      const heatMetrics = React.useMemo(() => [
         { id: 'total', label: t('metricTotal') },
         { id: 'output', label: t('metricOutput') },
         { id: 'cacheRead', label: t('metricCache') },
         { id: 'calls', label: t('metricCalls') },
-      ];
+      ], [t]);
 
       const hoverPrimaryValue = hover === null ? ''
         : heatMetric === 'calls' ? fmtInt(hover.counters.calls)
@@ -3487,7 +4855,7 @@ body:not([data-ds-dark-theme]) .tstip {
         {
           className: 'ts-card ts-heat-card',
           ref: cardRef,
-          onMouseLeave: () => setHover(null),
+          onMouseLeave: () => dismissHover(),
           onClick: (event) => {
             if (heatFocused && !event.target?.closest?.('button')) setHeatFocused(false);
           },
@@ -3501,32 +4869,22 @@ body:not([data-ds-dark-theme]) .tstip {
             h('span', { className: 'ts-section-title' }, t('heatmap')),
             h('span', { className: 'ts-section-hint' }, t('heatmapHint')),
           ),
-          h(
-            'div',
-            { className: 'ts-seg', role: 'tablist', 'aria-label': t('heatmap') },
-            ...heatMetrics.map((item) => h(
-              'button',
-              {
-                key: item.id,
-                type: 'button',
-                role: 'tab',
-                'aria-selected': heatMetric === item.id,
-                className: `ts-seg-btn${heatMetric === item.id ? ' ts-seg-btn-on' : ''}`,
-                onClick: () => {
-                  setHeatMetric(item.id);
-                  setHeatFocused(false);
-                },
-              },
-              item.label,
-            )),
-          ),
+          h(SegmentedTabs, {
+            items: heatMetrics,
+            value: heatMetric,
+            label: t('heatmap'),
+            onChange: (next) => {
+              setHeatMetric(next);
+              setHeatFocused(false);
+            },
+          }),
         ),
         hover === null
           ? null
           : h(
               'div',
               {
-                className: 'ts-tip',
+                className: `ts-tip${hoverLeaving ? ' ts-tip-leaving' : ''}`,
                 style: hover.anchor === null || hover.anchor === undefined
                   ? undefined
                   : { left: `${hover.anchor.x}px`, top: `${hover.anchor.y}px` },
@@ -3613,12 +4971,12 @@ body:not([data-ds-dark-theme]) .tstip {
             { className: 'ts-stepper' },
             h(
               'button',
-              { type: 'button', className: 'ts-step-btn', 'aria-label': t('prevDay'), disabled: !canPrev, onClick: () => moveDay(-1), ...hoverTip({ head: t('prevDay') }) },
+              { type: 'button', className: 'ts-step-btn', 'aria-label': t('prevDay'), disabled: !canPrev, onClick: () => moveDay(-1) },
               h(IconChevron, { dir: 'left' }),
             ),
             h(
               'button',
-              { type: 'button', className: 'ts-step-btn', 'aria-label': t('nextDay'), disabled: !canNext, onClick: () => moveDay(1), ...hoverTip({ head: t('nextDay') }) },
+              { type: 'button', className: 'ts-step-btn', 'aria-label': t('nextDay'), disabled: !canNext, onClick: () => moveDay(1) },
               h(IconChevron, { dir: 'right' }),
             ),
           ),
@@ -3643,11 +5001,6 @@ body:not([data-ds-dark-theme]) .tstip {
                 'span',
                 {
                   className: 'ts-detail-retained',
-                  ...hoverTip({
-                    head: t('dayRetained')
-                      .replace('{n}', fmtInt(selectedDay.deletedSessions))
-                      .replace('{tokens}', fmtTokens(selectedDay.deletedTotal ?? 0)),
-                  }),
                 },
                 t('dayRetained')
                   .replace('{n}', fmtInt(selectedDay.deletedSessions))
@@ -3679,23 +5032,36 @@ body:not([data-ds-dark-theme]) .tstip {
         ),
       );
 
+      const visibleModelRows = modelRows.length > 8 ? modelRows.slice(0, 7) : modelRows.slice(0, 8);
+      const otherModelRows = modelRows.length > 8 ? modelRows.slice(7) : [];
+      const otherModelTotal = otherModelRows.reduce((sum, entry) => sum + entry.total, 0);
+      const otherModelShare = selectedCounters.total > 0 ? otherModelTotal / selectedCounters.total : 0;
+
       const models = modelRows.length === 0
         ? null
         : h(
             'div',
             { className: 'ts-models' },
             h('div', { className: 'ts-subhead' }, t('models')),
-            ...modelRows.slice(0, 8).map((entry) => {
-              const name = typeof entry.model === 'string' && entry.model.length > 0 ? entry.model : 'unknown';
+            ...visibleModelRows.map((entry) => {
               const share = selectedCounters.total > 0 ? entry.total / selectedCounters.total : 0;
               return h(
                 'div',
-                { key: name, className: 'ts-model-row' },
-                h('span', { className: 'ts-model-name', ...hoverTip({ head: name }) }, name),
+                { key: entry.label, className: 'ts-model-row' },
+                h('span', { className: 'ts-model-name' }, entry.label),
                 h('div', { className: 'ts-model-track' }, h('div', { className: 'ts-model-fill', style: { width: `${Math.max(2, share * 100)}%` } })),
                 h('span', { className: 'ts-model-meta' }, `${fmtTokens(entry.total)} · ${fmtPercent(share)}`),
               );
             }),
+            otherModelRows.length > 0
+              ? h(
+                  'div',
+                  { key: '__other-models__', className: 'ts-model-row' },
+                  h('span', { className: 'ts-model-name' }, t('modelOthers').replace('{n}', String(otherModelRows.length))),
+                  h('div', { className: 'ts-model-track' }, h('div', { className: 'ts-model-fill', style: { width: `${Math.max(2, otherModelShare * 100)}%` } })),
+                  h('span', { className: 'ts-model-meta' }, `${fmtTokens(otherModelTotal)} · ${fmtPercent(otherModelShare)}`),
+                )
+              : null,
           );
 
       const sessions = h(
@@ -3717,6 +5083,7 @@ body:not([data-ds-dark-theme]) .tstip {
               ),
               ...selectedSessions.map(({ session, counters, model }) => {
                 const share = selectedCounters.total > 0 ? counters.total / selectedCounters.total : 0;
+                const modelLabel = model.length > 0 ? displayModelName(model) : '—';
                 return h(
                   'div',
                   { key: String(session.id), className: 'ts-row' },
@@ -3725,21 +5092,15 @@ body:not([data-ds-dark-theme]) .tstip {
                     { className: 'ts-session-main' },
                     h(
                       'span',
-                      {
-                        className: 'ts-session-title',
-                        ...hoverTip({ head: session.title === null || session.title === undefined ? String(session.id) : session.title }),
-                      },
+                      { className: 'ts-session-title' },
                       session.title === null || session.title === undefined ? String(session.id) : session.title,
                     ),
-                    h('span', { className: 'ts-session-cwd', ...hoverTip({ head: session.cwd ?? '—' }) }, session.cwd ?? '—'),
+                    h('span', { className: 'ts-session-cwd' }, session.cwd ?? '—'),
                   ),
                   h(
                     'span',
-                    {
-                      className: 'ts-session-model ts-row-model',
-                      ...hoverTip({ head: model.length > 0 ? model : '—' }),
-                    },
-                    model.length > 0 ? model : '—',
+                    { className: 'ts-session-model ts-row-model' },
+                    modelLabel,
                   ),
                   h('span', { className: 'ts-num' }, fmtTokens(counters.total)),
                   h('span', { className: 'ts-num ts-num-muted' }, fmtPercent(share)),
@@ -3748,6 +5109,7 @@ body:not([data-ds-dark-theme]) .tstip {
             ),
       );
 
+      const compositionGap = selectedCounters.total - compositionPartsTotal;
       const compositionBlock = composition.length === 0
         ? null
         : h(
@@ -3757,7 +5119,22 @@ body:not([data-ds-dark-theme]) .tstip {
               'div',
               { className: 'ts-comp-head' },
               h('span', { className: 'ts-comp-title' }, t('composition')),
-              h('span', { className: 'ts-comp-total' }, `${fmtTokens(selectedCounters.total)} ${t('tokens')}`),
+              h(
+                'span',
+                {
+                  className: 'ts-comp-total',
+                  ...(compositionGap !== 0
+                    ? hoverTip({
+                        head: t('composition'),
+                        note: t('compositionGap')
+                          .replace('{total}', fmtTokens(selectedCounters.total))
+                          .replace('{parts}', fmtTokens(compositionPartsTotal))
+                          .replace('{diff}', `${compositionGap > 0 ? '+' : '-'}${fmtTokens(Math.abs(compositionGap))}`),
+                      })
+                    : {}),
+                },
+                `${fmtTokens(selectedCounters.total)} ${t('tokens')}`,
+              ),
             ),
             h(
               'div',
@@ -3802,7 +5179,7 @@ body:not([data-ds-dark-theme]) .tstip {
             { className: 'ts-trend-side' },
             h('span', { className: 'ts-trend-kicker' }, t('trend')),
             h('span', { className: 'ts-trend-figure' }, fmtTokens(trendTotal)),
-            h('span', { className: 'ts-trend-sub' }, t('trendAvg').replace('{tokens}', fmtTokens(trendTotal / 14))),
+            h('span', { className: 'ts-trend-sub' }, t('trendAvg').replace('{tokens}', fmtTokens(trendAvg))),
           ),
           h(
             'div',
@@ -3894,23 +5271,14 @@ body:not([data-ds-dark-theme]) .tstip {
             h(
               'div',
               { className: 'ts-hero-big' },
-              h('strong', null, fmtTokens(todayBlock.total)),
+              h('strong', null, h(FlipNumber, { text: fmtTokens(todayBlock.total) })),
               h('span', null, t('tokens')),
             ),
             budgetTokens > 0
               ? h(
                   'span',
-                  {
-                    className: 'ts-hero-right-meta',
-                    ...hoverTip({
-                      head: t('dailyBudget'),
-                      rows: [
-                        { label: t('dailyBudget'), value: fmtTokens(budgetTokens) },
-                        { label: t('share'), value: fmtPercent(budgetRatio) },
-                      ],
-                    }),
-                  },
-                  t('budgetUsed').replace('{pct}', fmtPercent(budgetRatio)),
+                  { className: 'ts-hero-right-meta' },
+                  t('budgetUsed').replace('{pct}', fmtPercentOpen(rawBudgetRatio)),
                 )
               : null,
           ),
@@ -3924,7 +5292,7 @@ body:not([data-ds-dark-theme]) .tstip {
                     rows: [
                       { label: t('today'), value: fmtTokens(todayBlock.total) },
                       { label: t('dailyBudget'), value: fmtTokens(budgetTokens) },
-                      { label: t('share'), value: fmtPercent(budgetRatio) },
+                      { label: t('share'), value: fmtPercentOpen(rawBudgetRatio) },
                     ],
                   })
                 : {}),
@@ -3934,7 +5302,21 @@ body:not([data-ds-dark-theme]) .tstip {
           h(
             'div',
             { className: 'ts-bar-meta' },
-            h('span', null, budgetTokens > 0 ? `${t('dailyBudget')} ${fmtTokens(budgetTokens)}` : ''),
+            h(
+              'span',
+              null,
+              budgetTokens > 0 ? `${t('dailyBudget')} ${fmtTokens(budgetTokens)}` : '',
+              budgetTokens > 0 && budget.source === 'auto'
+                ? h(
+                    'span',
+                    {
+                      className: 'ts-meta-inline',
+                      ...hoverTip({ head: t('budgetAuto'), note: t('budgetAutoHint') }),
+                    },
+                    ` ${t('budgetAuto')}`,
+                  )
+                : null,
+            ),
             h('span', null, t('todayCallsCount').replace('{n}', fmtInt(todayBlock.calls))),
           ),
         ),
@@ -3943,15 +5325,7 @@ body:not([data-ds-dark-theme]) .tstip {
           { className: 'ts-hero-subgrid' },
           h(
             'div',
-            {
-              className: 'ts-hero-stat',
-              ...(peakDay
-                ? hoverTip({
-                    head: t('peakDay'),
-                    rows: [{ label: keyLabel(peakDay.date), value: fmtTokens(countersOf(peakDay).total) }],
-                  })
-                : {}),
-            },
+            { className: 'ts-hero-stat' },
             h('div', { className: 'ts-hero-stat-label' }, t('avg7')),
             h('div', { className: 'ts-hero-stat-val' }, fmtTokens(avg7)),
           ),
@@ -4001,13 +5375,6 @@ body:not([data-ds-dark-theme]) .tstip {
         today: todayBlock,
       });
 
-      const utilityRow = h(
-        'div',
-        { className: 'ts-bento-utility', ref: utilityRef },
-        h(TariffPricingCard, { t, peak, pulse: pulseUtil }),
-        h(LowBalanceCard, { t, settings: lowSettings, pulse: pulseUtil, inputRef: thresholdInputRef }),
-      );
-
       const topBento = data !== null && totals.total > 0
         ? h(
             'div',
@@ -4025,7 +5392,6 @@ body:not([data-ds-dark-theme]) .tstip {
               ? h('div', { className: 'ts-card ts-loading-card' }, h('span', { className: 'ts-spinner', 'aria-hidden': 'true' }), h('span', null, t('loading')))
               : null,
             accountCard,
-            utilityRow,
           )
         : totals.total <= 0
           ? h(
@@ -4033,13 +5399,21 @@ body:not([data-ds-dark-theme]) .tstip {
               null,
               accountCard,
               h('div', { className: 'ts-card' }, h('div', { className: 'ts-muted', style: { padding: '22px' } }, t('empty'))),
-              utilityRow,
             )
-          : h(React.Fragment, null, topBento, trendCard, heatmap, detail, utilityRow);
+          : h(React.Fragment, null, topBento, trendCard, heatmap, detail);
+
+      /*
+       * 刷新按钮的符号状态：加载中 → 旋转的刷新图标；成功 → 绿色对号；
+       * 失败 → 红色叉号；否则回到普通刷新图标。符号切换由 CSS 过渡驱动。
+       */
+      const refreshGlyph = loading ? 'loading'
+        : refreshOutcome === 'ok' ? 'ok'
+          : refreshOutcome === 'fail' ? 'fail'
+            : 'idle';
 
       return h(
         'div',
-        { className: 'ts-page' },
+        { className: 'ts-page', ref: pageRef },
         h(
           'div',
           { className: 'ts-head' },
@@ -4047,39 +5421,79 @@ body:not([data-ds-dark-theme]) .tstip {
           h(
             'div',
             { className: 'ts-toolbar' },
-            loading
-              ? h('span', { className: 'ts-status' }, t('refreshingShort'))
-              : statusText !== null
-                ? h('span', { className: 'ts-status', ...(statusDetailTip !== null ? hoverTip(statusDetailTip) : {}) }, statusText)
-                : null,
             h(
               'button',
               {
+                ref: refreshBtnRef,
                 type: 'button',
-                className: `ts-circle-btn${loading ? ' ts-circle-btn-spin' : ''}`,
-                'aria-label': t('refresh'),
+                className: `ts-circle-btn ts-refresh-btn ts-refresh-${refreshGlyph}`,
+                'aria-label': refreshGlyph === 'ok'
+                  ? t('refreshOk')
+                  : refreshGlyph === 'fail' ? t('refreshFail') : t('refresh'),
                 disabled: loading,
                 onClick: () => load(true),
-                ...hoverTip({ head: t('refresh') }),
               },
-              h(IconRefresh),
+              h('span', { className: 'ts-refresh-glyph', 'aria-hidden': 'true' },
+                h('span', { className: 'ts-refresh-ico', 'data-ico': 'refresh' }, h(IconRefresh)),
+                h('span', { className: 'ts-refresh-ico', 'data-ico': 'check' }, h(IconCheck)),
+                h('span', { className: 'ts-refresh-ico', 'data-ico': 'cross' }, h(IconCross)),
+              ),
             ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'ts-circle-btn',
-                'aria-label': t('settingsTip'),
-                onClick: jumpToUtility,
-                ...hoverTip({ head: t('settingsTip') }),
-              },
-              h(IconSettings),
-              lowSettings.threshold > 0 ? h('span', { className: 'ts-circle-dot', 'aria-hidden': 'true' }) : null,
+            h('div', { className: 'ts-tool-anchor', ref: settingsRef },
+              h(
+                'button',
+                {
+                  ref: settingsBtnRef,
+                  type: 'button',
+                  className: `ts-circle-btn${settingsOpen ? ' ts-circle-btn-on' : ''}`,
+                  'aria-label': t('settingsTip'),
+                  'aria-expanded': settingsOpen ? 'true' : 'false',
+                  'aria-haspopup': 'dialog',
+                  onClick: () => setSettingsOpen((open) => !open),
+                },
+                h(IconSettings),
+                lowSettings.threshold > 0 ? h('span', { className: 'ts-circle-dot', 'aria-hidden': 'true' }) : null,
+              ),
+              settingsPresence.mounted
+                ? h('div', {
+                    className: `ts-settings-pop${settingsPresence.leaving ? ' ts-float-leaving' : ''}`,
+                    role: 'dialog',
+                    'aria-label': t('settingsTip'),
+                  },
+                    h('div', { className: 'ts-pop-section' },
+                      h('div', { className: 'ts-pop-head' },
+                        t('lowSettingsTitle'),
+                        h('span', { className: `ts-pop-chip${lowSettings.threshold > 0 ? ' ts-pop-chip-on' : ''}` },
+                          lowSettings.threshold > 0 ? t('lowAlertOn').replace('{n}', String(lowSettings.threshold)) : t('lowAlertOff'),
+                        ),
+                      ),
+                      h(LowBalanceSettings, { t, settings: lowSettings, inputRef: thresholdInputRef }),
+                      h('div', { className: 'ts-pop-note' }, t('lowSettingsNote')),
+                    ),
+                    h('div', { className: 'ts-pop-sep', 'aria-hidden': 'true' }),
+                    h('div', { className: 'ts-pop-section' },
+                      h('div', { className: 'ts-pop-head' }, t('effectsTitle')),
+                      h(EffectToggle, {
+                        label: t('effectsDrag'),
+                        hint: t('effectsDragHint'),
+                        checked: effects.jellyDrag,
+                        onChange: (next) => getEffectsStore().set({ ...effects, jellyDrag: next }),
+                      }),
+                      h(EffectToggle, {
+                        label: t('effectsPress'),
+                        hint: t('effectsPressHint'),
+                        checked: effects.cardPress,
+                        onChange: (next) => getEffectsStore().set({ ...effects, cardPress: next }),
+                      }),
+                    ),
+                  )
+                : null,
             ),
           ),
         ),
         error !== null ? h('div', { className: 'ts-status-banner' }, `${t('loadFailed')}${error}`) : null,
         body,
+        h(TipHost, { tip }),
       );
     }
 
@@ -4096,7 +5510,6 @@ body:not([data-ds-dark-theme]) .tstip {
           return () => style.remove();
         }, 'dsh-spend-ledger: styles');
         const t = ctx.locale.bind(NS);
-        installNavIcon(ctx, () => t('nav'));
 
         // 账号数据是可选依赖：没有账号插件时只缺余额与账号信息，其余功能照常。
         const account = createAccountStore();
@@ -4123,7 +5536,7 @@ body:not([data-ds-dark-theme]) .tstip {
           };
         }, 'dsh-spend-ledger: account balance source'));
 
-        // 悬停浮窗：一个 body 级 fixed 层，插件卸载时一起摘掉。
+        // 悬停浮窗：浮窗节点挂在页面组件通过 Portal 提供的宿主里，插件卸载时一起清掉。
         const tip = createTipLayer();
         ctx.effect(() => () => tip.dispose(), 'dsh-spend-ledger: hover tip');
 
@@ -4134,7 +5547,14 @@ body:not([data-ds-dark-theme]) .tstip {
           order: 30,
           locale: NS,
           inject: () => ({ store: account }),
-        }, (props) => h(PluginBoundary, null, h(SidebarBalanceCard, props))));
+        }, (props) => h(PluginBoundary, { t: props.t }, h(SidebarBalanceCard, props))));
+
+        // 设置侧栏「花费」那一项的导航图标：走官方 settings.section.icon 槽位，
+        // 注册 id 与 settings.section 的 id 相同（宿主按它匹配），不改宿主 DOM。
+        ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+          name: 'settings.section.icon',
+          id: 'token-spend',
+        }, SettingsSectionIcon));
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
@@ -4143,7 +5563,7 @@ body:not([data-ds-dark-theme]) .tstip {
           label: () => t('nav'),
           locale: NS,
           inject: () => ({ t }),
-        }, () => h(PluginBoundary, null, h(TokenSpendPage, { t, store: account, tip }))));
+        }, (props) => h(PluginBoundary, { t: props.t ?? t }, h(TokenSpendPage, { t, store: account, tip }))));
       },
     };
   },

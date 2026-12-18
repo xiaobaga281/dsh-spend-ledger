@@ -26,7 +26,7 @@ if (start < 0 || end <= start) throw new Error('pricing block markers not found 
 
 const block = source.slice(start, end);
 const harness = `${block}
-return { PRICING, peakState, peakKindAt, peakHoursOf, peakSpans48, peakLine, fmtSpan, startOfBeijingDay, formatMoney, walletText, shortModel, placeTip, hourCells };`;
+return { PRICING, peakState, peakKindAt, peakHoursOf, peakSpans48, peakLineSegments, fmtSpan, startOfBeijingDay, formatMoney, walletText, shortModel, displayModelName, placeTip, hourCells };`;
 
 // 纯函数段不用 React；组件里的 hook 也不会被调用。
 const factory = new Function('React', harness);
@@ -136,12 +136,21 @@ ok(api.fmtSpan(2 * 3600_000 + 10 * 60_000, unit), '2 小时', '一天以内报�
 ok(api.fmtSpan(34 * 3600_000, unit), '1 天 10 小时', '超过一天报天 + 小时');
 ok(api.fmtSpan(24 * 3600_000, unit), '1 天', '整日报天');
 
+// 峰谷一行是分段返回的（只有时长那段走翻页动效），拼起来才是完整文字。
+const lineText = (state, now) => api.peakLineSegments(state, now, unit).map((part) => part.text).join('');
 const satNow = at('2026-11-21T14:11:00Z');
-ok(api.peakLine(api.peakState(satNow), satNow, unit), '周末 · 预计 1 天 10 小时后转高峰', '周末给剩余时长，不给钟点');
+ok(lineText(api.peakState(satNow), satNow), '周末 · 预计 1 天 10 小时后转高峰', '周末给剩余时长，不给钟点');
 const lowNow = monday('00:30');
-ok(api.peakLine(api.peakState(lowNow), lowNow, unit), '预计 30 分钟后转高峰', '工作日低谷给分钟');
+ok(lineText(api.peakState(lowNow), lowNow), '预计 30 分钟后转高峰', '工作日低谷给分钟');
 const peakNow = monday('02:00');
-ok(api.peakLine(api.peakState(peakNow), peakNow, unit), '预计 2 小时后转低谷', '高峰给距低谷的时长');
+ok(lineText(api.peakState(peakNow), peakNow), '预计 2 小时后转低谷', '高峰给距低谷的时长');
+
+// 只有时长那一段标 flip：整句翻页会把「预计」也翻掉。
+const lowSegments = api.peakLineSegments(api.peakState(lowNow), lowNow, unit);
+ok(lowSegments.filter((part) => part.flip === true).length, 1, '只有一段标了翻页');
+ok(lowSegments.find((part) => part.flip === true).text, '30 分钟', '翻页的是时长本身');
+ok(lowSegments[0].text, '预计 ', '前缀文字不动');
+ok(api.peakLineSegments(api.peakState(satNow), satNow, unit)[0].text, '周末 · 预计 ', '周末原因并进前缀');
 
 /* ---------------- 金额 ---------------- */
 ok(api.formatMoney('0', 'CNY'), '¥0.00', '零');
@@ -208,5 +217,19 @@ ok(api.PRICING.models[1].peak.out, 27, 'pro 高峰·输出');
 ok(api.shortModel('deepseek-v4-pro'), 'pro', 'pro 的短名不带版本号');
 ok(api.shortModel('deepseek-v4-flash'), 'flash', '旧名与现名同一条短名');
 ok(api.shortModel('other-provider/model'), 'other-provider/model', '非官方模型原样保留');
+
+/* ---------------- 模型展示名归一化 ---------------- */
+// 同一模型的不同写法要归到同一个名字，否则界面上会拆成好几行。
+ok(api.displayModelName('deepseek-v4.1-flash'), 'v4.1-flash', '去 deepseek- 前缀');
+ok(api.displayModelName('deepseek/deepseek-v4.1-flash-1214-free'), 'v4.1-flash-1214', '去 provider 前缀与 -free');
+ok(api.displayModelName('deepseek-v4.1-flash-1214'), 'v4.1-flash-1214', '与带前缀写法同名');
+ok(api.displayModelName('deepseek-flash'), 'flash', '不带版本号的短名');
+ok(api.displayModelName('hy4flash-free'), 'hy4flash', '只去掉 -free 后缀');
+// 末尾的四位日期是不同快照，不能被抹掉，否则两个真实模型会被并成一行。
+ok(api.displayModelName('deepseek/deepseek-v4.1-flash-1017-free'), 'v4.1-flash-1017', '1017 快照保留');
+ok(api.displayModelName('deepseek-v4.1-flash-1214') === api.displayModelName('deepseek/deepseek-v4.1-flash-1017-free'), false, '1017 与 1214 不会被合并');
+ok(api.displayModelName('GLM-5.3-Flash'), 'GLM-5.3-Flash', '非 deepseek 模型原样保留');
+ok(api.displayModelName(''), '', '空串返回空串');
+ok(api.displayModelName(null), '', '非字符串返回空串');
 
 console.log(`pricing.test: ${checks} checks passed`);
