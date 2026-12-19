@@ -1,34 +1,9 @@
 /**
- * dsh-spend-ledger Host half.
- *
- * Aggregates token usage from the only source of truth the harness has: the
- * committed session logs. Every `assistant/message` event carries the provider
- * `usage` for that model call, so the page derives everything without touching
- * provider billing or a second database.
- *
- * Two accuracy rules drive the fold:
- *
- *  1. A model call is billed once. Seeded/forked/subagent sessions copy the
- *     inherited event prefix into their own log, so the same `message.id` can
- *     appear in several files. Usage is keyed by that id and counted once.
- *  2. `inputTokens` does NOT include cache reads. When the provider reports
- *     `totalTokens` it equals input + output + cacheRead + cacheWrite, so that
- *     all-in figure is what this page sums. Cache reads are 16x the fresh input
- *     on real logs; using input + output alone would understate usage by ~94%.
- *
- * Folds are cached per session against `snapshot.revision`, an opaque change
- * token the persistence service provides exactly for derived read models, so a
- * refresh only re-reads logs that actually changed.
- *
- * Deleted sessions: a permanent delete removes the whole session-log directory,
- * so a purely log-derived total silently rewrites history (spend shrinks because
- * a conversation was deleted). To keep the page an honest ledger, this plugin
- * keeps its own day-level copy of what it has already seen under
- * `<DSH_HOME>/storages/token-spend/ledger.json` — per day, per session, and per
- * model counters only: never titles, paths, or message content. A session that
- * is gone keeps contributing what it had already recorded, and the page reports
- * that share separately so nothing is silently inflated.
+ * DSH provider-reported usage, not a billing statement. Count durable
+ * assistant settlements once across forks; a retry opens a new attempt.
+ * Archive receipt identities and counters, never prompts, paths or titles.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,11 +21,11 @@ const SWR_RETRY_BACKOFF_MS = 30_000;
  * after every app start re-reads every session log; with it only sessions
  * whose revision actually changed are read again.
  */
-const FOLD_CACHE_VERSION = 1;
+const FOLD_CACHE_VERSION = 3;
 /** First background warm-up shortly after mount, then on the configured interval. */
 const WARMUP_DELAY_MS = 8_000;
-/** The durable day ledger; only counters, keyed by day and session id. */
-const LEDGER_VERSION = 1;
+/** Version 1 only stored aggregates. Keep its historical entries intact. */
+const LEDGER_VERSION = 2;
 
 export function apply(ctx, config) {
   const settings = {
@@ -127,9 +102,9 @@ const MINUTE_MS = 60_000;
 /**
  * Fold results persisted to disk, so the first open after an app start answers
  * from the previous run's work instead of re-reading every session log. Only
- * `{ id, revision, fold }` triples are stored — the fold carries counters and
- * titles, nothing credential-shaped. An unreadable or stale-shaped file is
- * treated as "no cache": the next full fold rewrites it.
+ * `{ id, revision, fold }` entries are stored. The fold carries counters,
+ * session metadata, and call identifiers for deduplication, not message text.
+ * An unreadable or incompatible file is treated as "no cache".
  */
 function createFoldCache(settings) {
   const file = foldCacheFile(settings);
@@ -165,7 +140,7 @@ function createFoldCache(settings) {
       await fs.writeFile(temporary, JSON.stringify(payload), 'utf8');
       await fs.rename(temporary, file);
     } catch {
-      // A read-only home must not break folding; the next save retries.
+      // A cache that cannot be written must not break folding.
       try { await fs.rm(temporary, { force: true }); } catch {}
     }
   };
@@ -188,7 +163,7 @@ function createFoldCache(settings) {
     },
     /**
      * 与当前 live 会话集合对账：删掉磁盘缓存里已经消失的条目并标脏，交给
-     * 下一次 flush 落盘，避免只启动、没打开花费页时幽灵条目一直占着文件。
+     * 下一次 flush 落盘，避免只启动、没打开消耗页时幽灵条目一直占着文件。
      */
     async prune(live) {
       await ensureLoaded();
@@ -199,7 +174,7 @@ function createFoldCache(settings) {
         }
       }
     },
-    /** Flush pending changes; awaited nowhere on the hot path. */
+    /** Flush dirty cache state after any previous write finishes. */
     async flush() {
       if (!dirty) return;
       dirty = false;
@@ -319,92 +294,129 @@ async function collect(ctx, settings, folds, foldCache) {
   }
   if (foldCache !== undefined) await foldCache.flush();
 
-  // Phase 1: one row per live session, with that session's per-day counters.
-  const kept = [];
-  const seenCalls = new Set();
-  let skipped = 0;
-  let duplicates = 0;
+  const retain = settings.retainDeleted !== false;
+  const book = retain ? await loadLedger(settings) : newBook();
+  const legacy = book.legacy;
+  const legacyOrphans = new Set(Object.entries(legacy.days)
+    .filter(([,day]) => Object.keys(day.sessions ?? {}).some(id => !live.has(id))).map(([date]) => date));
+  const receipts = new Map(Object.entries(book.receipts));
+  const byMessage = new Map();
+  for (const [key, r] of receipts) if (r.msg) byMessage.set(r.msg, key);
 
+  // rc.4 records the inherited prefix cut separately from the session ID.
+  // Preserve these small links so an id-less copied attempt still resolves
+  // to its original (session, log position) after the parent is deleted.
+  // V1 deduplicated message IDs globally. A duplicate present in another log
+  // is not evidence that a late local suffix was omitted from the v1 total.
+  const sharedLegacyIds = new Set();
+  if (legacy.until !== null) {
+    const first = new Map();
+    for (const fold of foldsForRun) for (const r of fold?.records ?? []) {
+      if (!r.messageId || r.legacyTime == null || r.legacyTime > legacy.until) continue;
+      if (first.has(r.messageId) && first.get(r.messageId) !== fold.id) sharedLegacyIds.add(r.messageId);
+      else first.set(r.messageId, fold.id);
+    }
+  }
+  const lineage = new Map(Object.entries(book.lineage));
   for (const fold of foldsForRun) {
-    if (fold === undefined) {
-      skipped += 1;
-      continue;
+    if (fold?.parent && fold.cut > 0) lineage.set(String(fold.id), [fold.parent, fold.cut]);
+  }
+  const originOf = (id, seq) => {
+    const visited = new Set();
+    while (lineage.has(id) && !visited.has(id)) {
+      visited.add(id);
+      const [parent, cut] = lineage.get(id);
+      if (seq >= cut) break;
+      id = parent;
     }
-    const row = {
-      id: fold.id,
-      title: fold.title,
-      cwd: fold.cwd,
-      createdAt: fold.createdAt,
-      firstAt: null,
-      lastAt: null,
-      ...emptyCounters(),
-      days: {},
-    };
-    const rowDays = new Map();
-
-    for (const record of fold.records) {
-      // One billed call. The inherited copies carry the same message id.
-      if (record.messageId !== null) {
-        if (seenCalls.has(record.messageId)) {
-          duplicates += 1;
-          continue;
-        }
-        seenCalls.add(record.messageId);
+    return id;
+  };
+  const seen = new Set();
+  let skipped = 0, duplicates = 0;
+  for (const fold of foldsForRun) {
+    if (!fold) { skipped++; continue; }
+    const legacyTail = provableLegacyTail(fold, legacy, legacyOrphans, sharedLegacyIds);
+    for (const rec of fold.records) {
+      const origin = originOf(String(fold.id), rec.start);
+      // V1 had no receipt IDs. Freeze its observed aggregate; never invent
+      // receipts or infer duplicates by comparing token amounts. A stream-only
+      // attempt could not have contributed to v1, so it can be backfilled.
+      if (rec.legacyTime != null && legacy.until !== null && rec.legacyTime <= legacy.until && !legacyTail.has(rec.messageId)) {
+        // V1 globally counted each ID once, even when copies had no fork
+        // metadata. A different/absent owner is not proof it was uncounted.
+        if ([...possibleLegacyDates(rec.legacyTime)].some(date =>
+            Object.keys(legacy.days[date]?.sessions ?? {}).length > 0)) continue;
       }
-
-      addCounters(row, record);
-      if (row.firstAt === null || record.time < row.firstAt) row.firstAt = record.time;
-      if (row.lastAt === null || record.time > row.lastAt) row.lastAt = record.time;
-
-      const rowDay = rowDays.get(record.date) ?? { date: record.date, ...emptyCounters(), models: new Map() };
-      addCounters(rowDay, record);
-      addModelCounters(rowDay.models, record.model, record);
-      rowDays.set(record.date, rowDay);
+      const slot = receiptKey([origin, rec.start, rec.startedAt]);
+      const msg = rec.messageId ? receiptKey(['message', rec.messageId]) : null;
+      // Older/forked copies of a receipt do not transfer its ownership. A
+      // message ID is also usable across histories without fork metadata.
+      const key = (msg && byMessage.get(msg)) || slot;
+      if (key !== slot && receipts.has(slot) && !receipts.get(slot).msg) receipts.delete(slot);
+      if (seen.has(key)) duplicates++;
+      seen.add(key);
+      const previous = receipts.get(key);
+      if (previous && rec.end < previous.end) continue; // stale inherited copy
+      const sid = previous?.sid ?? (retain || live.has(origin) ? origin : String(fold.id));
+      const record = { sid, end: rec.end, time: rec.time, date: previous?.date ?? rec.date, model: rec.model,
+        n: [rec.input, rec.output, rec.cacheRead, rec.cacheWrite, rec.reasoning, rec.total],
+        msg: msg || previous?.msg || null };
+      // When two id-equivalent rows in unrelated logs have different local
+      // sequence numbers, the first owner remains authoritative, not the copy.
+      if (!previous || previous.sid === origin || (rec.end > previous.end && key === slot))
+        receipts.set(key, record);
+      if (msg) byMessage.set(msg, key);
     }
-
-    if (row.calls <= 0) continue;
-    for (const [date, rowDay] of rowDays) {
-      row.days[date] = {
-        ...finalizeCounters(rowDay),
-        models: [...rowDay.models.values()].map(finalizeModel).sort(byTotalDesc),
-      };
-    }
-    kept.push(row);
+  }
+  if (retain) {
+    book.lineage = Object.fromEntries(lineage);
+    book.receipts = Object.fromEntries(receipts);
   }
 
-  // Phase 2: merge the live rows into the durable ledger. A day keeps every
-  // session id it has ever seen, so a deleted session's usage survives; a live
-  // session always replaces its own recorded value, so nothing double counts.
-  const previous = await loadLedger(settings);
   const merged = new Map();
-  for (const row of kept) {
-    for (const [date, day] of Object.entries(row.days)) {
-      const bucket = merged.get(date) ?? new Map();
-      bucket.set(String(row.id), toLedgerEntry(day));
-      merged.set(date, bucket);
-    }
-  }
-  // 旧账补回来的条目只有不在 live 会话集合里的才算「真正已删除」：活跃会话
-  // 读失败或被截断时也会补旧账，但它仍然存在，不能计入 deleted。删除标记
-  // 按「日期 + 会话」记录，否则同一 sid 在其他日期的活跃行会被误标为删除。
   const deletedByDay = new Map();
   const deletedIds = new Set();
-  if (settings.retainDeleted !== false) {
-    for (const [date, entry] of Object.entries(previous.days ?? {})) {
-      const bucket = merged.get(date) ?? new Map();
-      const deleted = new Set();
-      for (const [sid, sessions] of Object.entries(entry?.sessions ?? {})) {
-        if (bucket.has(sid)) continue;
-        bucket.set(sid, sessions);
-        if (!live.has(sid)) {
-          deleted.add(sid);
-          deletedIds.add(sid);
-        }
+  const keptById = new Map();
+  const liveFolds = new Map(foldsForRun.filter(Boolean).map(f => [String(f.id), f]));
+  const bind = (date, sid, counters, perModel, time) => {
+    let bucket = merged.get(date);
+    if (!bucket) merged.set(date, bucket = new Map());
+    let entry = bucket.get(sid);
+    if (!entry) bucket.set(sid, entry = { counters: emptyCounters(), models: Object.create(null) });
+    addCounters(entry.counters, counters);
+    for (const [model, data] of perModel) addCounters(entry.models[model] ??= emptyCounters(), data);
+    if (!live.has(sid)) {
+      let ids = deletedByDay.get(date);
+      if (!ids) deletedByDay.set(date, ids = new Set());
+      ids.add(sid); deletedIds.add(sid);
+    } else {
+      const f = liveFolds.get(sid);
+      let row = keptById.get(sid);
+      if (!row) keptById.set(sid, row = { id: sid, title: f?.title ?? null, cwd: f?.cwd ?? null,
+        createdAt: f?.createdAt ?? null, firstAt: null, lastAt: null, ...emptyCounters(), days: {} });
+      addCounters(row, counters);
+      if (time != null) {
+        row.firstAt = Math.min(row.firstAt ?? time, time);
+        row.lastAt = Math.max(row.lastAt ?? time, time);
       }
-      if (deleted.size > 0) deletedByDay.set(date, deleted);
-      merged.set(date, bucket);
+    }
+  };
+  for (const [date, day] of Object.entries(legacy.days)) {
+    for (const [sid, entry] of Object.entries(day.sessions)) {
+      bind(date, sid, entry.counters, Object.entries(entry.models ?? {}), null);
     }
   }
+  for (const r of receipts.values()) {
+    const [input, output, cacheRead, cacheWrite, reasoning, total] = r.n;
+    const counters = { input, output, cacheRead, cacheWrite, reasoning, total, calls: 1 };
+    bind(r.date, r.sid, counters, [[r.model,counters]], r.time);
+  }
+  for (const [date, bucket] of merged) for (const [sid, entry] of bucket) {
+    const row = keptById.get(sid);
+    if (row) row.days[date] = { ...entry.counters, models: Object.entries(entry.models)
+      .map(([model, counts]) => ({ model, ...counts })).sort(byTotalDesc) };
+  }
+  const kept = [...keptById.values()];
 
   // Phase 3: rebuild every surface from the merged map, so totals, the heatmap,
   // the model split and the per-day detail all include what was retained.
@@ -432,12 +444,13 @@ async function collect(ctx, settings, folds, foldCache) {
     days.set(date, day);
   }
 
-  await saveLedger(settings, merged);
 
+  const retentionPersisted = retain ? await saveLedger(settings, book) : false;
   const dayList = [...days.values()]
     .sort((a, b) => (a.date < b.date ? -1 : 1))
     .map((bucket) => ({
       date: bucket.date,
+      ...(Object.keys(legacy.days[bucket.date]?.sessions ?? {}).length ? { legacySummary: true } : {}),
       ...finalizeCounters(bucket),
       sessionCount: bucket.sessionCount,
       deletedSessions: bucket.dayDeletedSessions,
@@ -446,7 +459,7 @@ async function collect(ctx, settings, folds, foldCache) {
     }));
 
   const todayKey = localDateKey(Date.now());
-  const yesterdayKey = localDateKey(Date.now() - 86_400_000);
+  const yesterdayKey = calendarDayOffset(todayKey, -1);
   const todayBucket = days.get(todayKey);
   const yesterdayBucket = days.get(yesterdayKey);
 
@@ -461,6 +474,8 @@ async function collect(ctx, settings, folds, foldCache) {
     sessionCount: kept.length,
     skipped,
     duplicates,
+    retentionPersisted,
+    legacyHistory: { days: Object.keys(legacy.days).length, through: legacy.until },
     // 只统计真正消失的会话：sessions 是去重后的会话 id 数，total 是这些
     // id 在所有日期上的用量之和（按 session-day 累加）。
     retainedDeleted: { sessions: deletedIds.size, total: retainedTotal },
@@ -477,29 +492,60 @@ function emptyCounters() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, total: 0, calls: 0 };
 }
 
-/** Counters only, so a ledger entry never carries presentation fields. */
-function countersOnly(source) {
-  return {
-    input: source.input ?? 0,
-    output: source.output ?? 0,
-    cacheRead: source.cacheRead ?? 0,
-    cacheWrite: source.cacheWrite ?? 0,
-    reasoning: source.reasoning ?? 0,
-    total: source.total ?? 0,
-    calls: source.calls ?? 0,
-  };
+function possibleLegacyDates(ms) {
+  // v1 stored local day labels but no time zone. Account for every civil
+  // date the same instant could have occupied (UTC-12 through UTC+14).
+  const iso = time => new Date(time).toISOString().slice(0,10);
+  return new Set([iso(ms - 12*3_600_000), iso(ms), iso(ms + 14*3_600_000)]);
 }
 
-/** One finalized session-day row → the durable shape (counters + per-model counters). */
-function toLedgerEntry(day) {
-  const models = {};
-  for (const entry of day.models ?? []) {
-    if (typeof entry?.model !== 'string') continue;
-    models[entry.model] = countersOnly(entry);
+/** V1 aggregation can finish before its atomic save's timestamp. Replay the
+ * same live owner's ordered message prefix, matching every counter and model.
+ * Only a later distinct receipt can be promoted; ambiguous history stays
+ * opaque. No per-call records are ever synthesized for the frozen prefix. */
+function provableLegacyTail(fold, legacy, orphanDates, sharedIds) {
+  const id = String(fold.id), groups = new Map(), seen = new Set(), result = new Set();
+  if (legacy.until === null) return result;
+  for (const r of fold.records) {
+    if (r.legacyTime == null || r.legacyTime > legacy.until || (fold.cut && r.start < fold.cut)) continue;
+    const base = legacy.days[r.date]?.sessions;
+    if (!base || !Object.hasOwn(base, id)) continue;
+    if (r.messageId && seen.has(r.messageId)) continue; // original v1 message de-duplication
+    if (r.messageId) seen.add(r.messageId);
+    const group = groups.get(r.date) ?? [];
+    group.push(r);
+    groups.set(r.date, group);
   }
-  return { counters: countersOnly(day), models };
+  const fields = Object.keys(emptyCounters());
+  const equal = (a,b) => a && b && fields.every(k => a[k] === b[k]);
+  for (const [date, group] of groups) {
+    const entry = legacy.days[date].sessions[id], count = entry.counters?.calls;
+    if (!Number.isSafeInteger(count) || count < 1 || group.length <= count) continue;
+    if ((fold.seeded !== false && !fold.cut && orphanDates.has(date)) ||
+        group.some((r,i) => !r.v1Aligned || !r.messageId ||
+          (i > 0 && group[i-1].end >= r.start))) continue;
+    const sum = emptyCounters(), models = new Map();
+    for (const r of group.slice(0,count)) { addCounters(sum,r); addModelCounters(models,r.model,r); }
+    if (!equal(sum,entry.counters) || models.size !== Object.keys(entry.models ?? {}).length ||
+        [...models].some(([model,n]) => !equal(n,entry.models[model]))) continue;
+    for (const r of group.slice(count)) {
+      // Another owner in an opaque aggregate could already have accounted for
+      // the same message. This must stay true even if its source vanished.
+      if (!sharedIds.has(r.messageId) && ![...possibleLegacyDates(r.legacyTime)].some(d =>
+          Object.keys(legacy.days[d]?.sessions ?? {}).some(owner => owner !== id || d !== date)))
+        result.add(r.messageId);
+    }
+  }
+  return result;
 }
 
+/** Non-reversible stable keys; the archive does not need message contents. */
+function receiptKey(parts) {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
+}
+function newBook() {
+  return { version: LEDGER_VERSION, legacy: { until: null, days: {} }, lineage: {}, receipts: {} };
+}
 /** `<DSH_HOME>/storages/token-spend/ledger.json`, or the configured override. */
 function ledgerFile(settings) {
   if (typeof settings.ledgerPath === 'string' && settings.ledgerPath.length > 0) return settings.ledgerPath;
@@ -509,50 +555,35 @@ function ledgerFile(settings) {
   return path.join(home, 'storages', 'token-spend', 'ledger.json');
 }
 
-/**
- * Load the day ledger. A missing, unreadable or older-format file means "nothing
- * recorded yet": the page keeps working from live logs and rewrites the file.
- */
+/** Keep unknown/corrupt ledgers intact rather than replacing history with an empty file. */
 async function loadLedger(settings) {
-  try {
-    const text = await fs.readFile(ledgerFile(settings), 'utf8');
-    const parsed = JSON.parse(text);
-    if (parsed?.version !== LEDGER_VERSION || typeof parsed.days !== 'object' || parsed.days === null) {
-      return { version: LEDGER_VERSION, days: {} };
-    }
-    return parsed;
-  } catch {
-    return { version: LEDGER_VERSION, days: {} };
+  let text;
+  try { text = await fs.readFile(ledgerFile(settings), 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return newBook(); throw error; }
+  const parsed = JSON.parse(text);
+  const dict = o => o != null && typeof o === 'object' && !Array.isArray(o);
+  if (parsed?.version === 1 && dict(parsed.days)) {
+    return { ...newBook(), legacy: { until: Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(), days: parsed.days } };
   }
+  if (parsed?.version !== LEDGER_VERSION || !dict(parsed.receipts) || !dict(parsed.lineage) || !dict(parsed.legacy?.days))
+    throw new Error('Unsupported token ledger format; existing history was not overwritten');
+  return parsed;
 }
-
-/** 每个插件实例上一次成功写入的 days 指纹；重新 apply 或进程重启后为空，首次仍照常写盘。 */
 const ledgerFingerprints = new WeakMap();
-
-/** Write the ledger atomically: a torn write must never erase recorded usage. */
-async function saveLedger(settings, merged) {
-  const days = {};
-  for (const [date, bucket] of merged) {
-    const sessions = {};
-    for (const [sid, entry] of bucket) sessions[sid] = entry;
-    days[date] = { sessions };
-  }
+async function saveLedger(settings, book) {
   const file = ledgerFile(settings);
-  const daysJson = JSON.stringify(days);
-  // updatedAt 只是诊断字段，不参与比较；days 完全一致就跳过这次空写。
-  const previous = ledgerFingerprints.get(settings);
-  if (previous?.file === file && previous.daysJson === daysJson) return;
-  const payload = { version: LEDGER_VERSION, updatedAt: Date.now(), days };
+  const json = JSON.stringify(book);
+  if (ledgerFingerprints.get(settings) === json) return true;
   const temporary = `${file}.${process.pid}.tmp`;
   try {
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(temporary, JSON.stringify(payload), 'utf8');
+    await fs.writeFile(temporary, json, 'utf8');
     await fs.rename(temporary, file);
-    ledgerFingerprints.set(settings, { file, daysJson });
-  } catch {
-    // A read-only home or a locked file must not break the page; the next
-    // refresh retries and the in-process folds still answer the request.
+    ledgerFingerprints.set(settings, json);
+    return true;
+  } catch (error) {
     try { await fs.rm(temporary, { force: true }); } catch {}
+    return false; // live statistics still work on a read-only home
   }
 }
 
@@ -605,19 +636,26 @@ function byTotalDesc(a, b) {
  */
 async function foldSession(ctx, snapshot) {
   const id = snapshot.header.id;
-  let events;
+  let log;
   try {
-    events = await withTimeout(readEvents(ctx, id), READ_TIMEOUT_MS);
+    log = await withTimeout(readEvents(ctx, id), READ_TIMEOUT_MS);
   } catch {
     return undefined;
   }
+  const events = log?.events;
   if (!Array.isArray(events)) return undefined;
+  let cut = Number.isSafeInteger(log.cut) ? log.cut : 0;
+  if (snapshot.header.isSeeded && !cut) {
+    const marker = events.findLastIndex(e => e?.type === 'session/end-seed' && e.data?.inherited === true);
+    if (marker >= 0) cut = marker;
+  }
 
   const records = [];
   let title = null;
   let titleSeq = -1;
 
-  for (const event of events) {
+  let last = null;
+  for (const [index, event] of events.entries()) {
     if (event?.type === 'session/title') {
       const text = event.data?.title;
       // Titles are re-folded: the highest seq wins, matching the log's own
@@ -628,10 +666,16 @@ async function foldSession(ctx, snapshot) {
       }
       continue;
     }
-    if (event?.type !== 'assistant/message') continue;
-    const data = event.data ?? {};
-    const usage = data.usage;
-    if (!usage) continue;
+    const data = event?.data ?? {};
+    if (event?.type === 'llm/retry-started') {
+      if (last && last.turn === data.turn && last.step === data.step) last = null;
+      continue;
+    }
+    if (event?.type !== 'assistant/message' && event?.type !== 'assistant/attempt') continue;
+    const direct = event.type === 'assistant/message' && data.usage !== undefined;
+    const usage = direct ? data.usage : lastStreamUsage(data.stream);
+    if (!usage || !['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','totalTokens']
+      .some(k => Number.isFinite(usage[k]) && usage[k] >= 0)) continue;
 
     const input = num(usage.inputTokens);
     const output = num(usage.outputTokens);
@@ -644,14 +688,23 @@ async function foldSession(ctx, snapshot) {
     const reported = num(usage.totalTokens);
     const total = reported > 0 ? reported : input + output + cacheRead + cacheWrite;
     const source = data.message?.source ?? {};
-    const model = typeof source.model === 'string' && source.model.length > 0 ? source.model : 'unknown';
+    const model = typeof source.model === 'string' && source.model.length > 0 ? source.model : null;
     const time = Number.isFinite(event.time) ? event.time : Number(snapshot.header.createdAt ?? Date.now());
 
-    records.push({
-      messageId: typeof data.message?.id === 'string' && data.message.id.length > 0 ? data.message.id : null,
-      time,
-      date: localDateKey(time),
-      model,
+    const loc = Number.isSafeInteger(event.seq) ? event.seq : index;
+    const sameSlot = Number.isSafeInteger(data.turn) && Number.isSafeInteger(data.step) &&
+      last && last.turn === data.turn && last.step === data.step;
+    const prior = sameSlot ? records[records.length - 1] : null;
+    const rec = {
+      start: prior?.start ?? loc,
+      startedAt: prior?.startedAt ?? time,
+      end: loc,
+      legacyTime: prior?.legacyTime ?? (direct ? time : null),
+      v1Aligned: direct && prior?.legacyTime == null,
+      messageId: typeof data.message?.id === 'string' && data.message.id.length > 0 ? data.message.id : (prior?.messageId ?? null),
+      time: prior?.time ?? time,
+      date: localDateKey(prior?.time ?? time),
+      model: model ?? prior?.model ?? 'unknown',
       input,
       output,
       cacheRead,
@@ -659,11 +712,17 @@ async function foldSession(ctx, snapshot) {
       reasoning,
       total,
       calls: 1,
-    });
+    };
+    if (prior) records[records.length - 1] = rec;
+    else records.push(rec);
+    last = { turn: data.turn, step: data.step };
   }
 
   return {
     id,
+    cut,
+    parent: snapshot.header.parentSession ?? null,
+    seeded: snapshot.header.isSeeded,
     title,
     cwd: snapshot.header.cwd ?? null,
     createdAt: snapshot.header.createdAt ?? null,
@@ -679,12 +738,18 @@ async function readEvents(ctx, id) {
   const handle = await ctx.sessionPersistence.open(id, 'read');
   try {
     const result = await handle.read();
-    return Array.isArray(result?.events) ? result.events : [];
+    return { events: result?.events, cut: result?.inheritedEventCount ?? handle.inheritedEventCount };
   } catch {
     return undefined;
   } finally {
     try { await handle.close(); } catch {}
   }
+}
+
+/** rc.4 lastAssistantStreamChunk: only the final raw usage chunk is a settlement sample. */
+function lastStreamUsage(stream) {
+  if (!Array.isArray(stream)) return undefined;
+  return stream.findLast(r => r?.type === 'chunk' && r.chunk?.type === 'usage')?.chunk.usage;
 }
 
 /**
@@ -705,7 +770,8 @@ function resolveBudget(settings, days, usedToday, todayKey) {
     return { tokens: configured, source: 'config', used: usedToday };
   }
   // Today is incomplete and would otherwise define its own denominator.
-  const history = days.filter((day) => day.date !== todayKey && day.total > 0);
+  const start = calendarDayOffset(todayKey, -14);
+  const history = days.filter(day => day.date >= start && day.date < todayKey && day.total > 0);
   if (history.length === 0) return { tokens: 0, source: 'auto', used: usedToday };
   const recent = history.slice(-14).map((day) => day.total).sort((a, b) => a - b);
   const peak = recent[recent.length - 1];
@@ -717,6 +783,13 @@ function resolveBudget(settings, days, usedToday, todayKey) {
   // A budget at or below every observed day would read as permanent overspend.
   if (tokens <= 0) tokens = magnitude;
   return { tokens, source: 'auto', used: usedToday };
+}
+
+/** Date-only UTC arithmetic deliberately ignores local DST gaps and overlaps. */
+function calendarDayOffset(key, count) {
+  const date = new Date(key + 'T12:00:00Z');
+  date.setUTCDate(date.getUTCDate() + count);
+  return date.toISOString().slice(0, 10);
 }
 
 /** Share of prompt tokens served from cache. Cache writes are prompt tokens too. */

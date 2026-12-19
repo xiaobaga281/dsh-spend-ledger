@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Spend",
-    "description": "Shows the DeepSeek account balance and the official peak/off-peak state in the sidebar footer, above \"Signed in to DeepSeek\": a 24-hour peak strip, the current period, and how long remains before the next switch; hover the account badge for the official price table. Adds a Spend page to Settings: real usage from every local session log counted as input + cache read + cache write + output, duplicated calls merged by message id, with a daily heatmap, usage composition, a 14-day trend and any day's detail. Usage of deleted sessions is kept in a local ledger."
+    "description": "Shows the DeepSeek account balance and the official peak/off-peak state in the sidebar footer, above \"Signed in to DeepSeek\": a 24-hour peak strip, the current period, and how long remains before the next switch; hover the account badge for the official price table. Adds a Spend page to Settings: usage recorded in local DSH session logs, grouped by input + cache read + cache write + output, with duplicate calls merged when they can be identified, with a daily heatmap, usage composition, a 14-day trend and any day's detail. Recorded usage of deleted sessions can be kept locally when history retention is enabled and saving succeeds."
   }
 }

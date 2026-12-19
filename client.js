@@ -5,6 +5,8 @@ window.__ModuleLoader__.load({
     const ReactDOM = require('react-dom');
     const h = React.createElement;
     const PLUGIN_ID = 'dsh-spend-ledger';
+    // Matches the component declared by cordis.patch.yml.
+    const SPEND_ROW_KEY = PLUGIN_ID + '#spend-ledger';
     const NS = 'dsh-spend-ledger';
     /** 单次 Host 请求的超时时间：路由挂住时不能让页面一直停在加载态。 */
     const REQUEST_TIMEOUT_MS = 30_000;
@@ -15,8 +17,10 @@ window.__ModuleLoader__.load({
 
     const dicts = {
       zh: {
-        nav: '花费',
-        title: '花费',
+        nav: '消耗',
+        rowConfigNote: '用量统计和提醒设置在「设置 → 消耗」。',
+        title: '消耗',
+        sectionIntro: '查看 DSH 记录的模型用量、统计趋势和账户余额。',
         totalAllIn: '总处理量',
         totalAllInHint: '输入 + 缓存读取 + 缓存写入 + 输出',
         today: '今日用量',
@@ -27,7 +31,9 @@ window.__ModuleLoader__.load({
         share: '占比',
         trend: '最近 14 天',
         merged: '已按消息 ID 合并 {n} 条重复记录',
-        retained: '含已删除会话 {n} 个 · 已保留 {tokens}',
+        retained: '含已删除会话 {n} 个 · {tokens}',
+        legacySummary: '旧版汇总，未逐笔核对',
+        historyNotSaved: '尚未保存历史',
         dayRetained: '其中已删除会话 {n} 个 · {tokens}',
         tokens: 'tokens',
         heatmap: '每日用量热力图',
@@ -100,6 +106,8 @@ window.__ModuleLoader__.load({
         effectsPress: '卡片按压倾斜',
         effectsPressHint: '鼠标压到卡片角落时那一角向内沉',
         lowThresholdLabel: '最低余额',
+        lowThresholdDown: '降低最低余额',
+        lowThresholdUp: '提高最低余额',
         lowThresholdHint: '余额低于此值时提醒；0 关闭',
         lowThresholdOff: '关闭',
         lowSettingsNote: '提醒条上的「充值」打开官方充值页。',
@@ -119,7 +127,7 @@ window.__ModuleLoader__.load({
         budgetAuto: '推算',
         budgetAutoHint: '按最近 14 天用量的九成位估算，向上取整',
         monthLabel: '{m}月',
-        renderFailed: '花费页渲染失败：{msg}',
+        renderFailed: '消耗页渲染失败：{msg}',
         timeoutError: '请求超时（{s} 秒），请稍后重试',
         trendAvg: '日均 {tokens}',
         metricTotal: '总用量',
@@ -138,7 +146,9 @@ window.__ModuleLoader__.load({
       },
       en: {
         nav: 'Spend',
+        rowConfigNote: 'Find usage statistics and reminder settings under Settings → Spend.',
         title: 'Spend',
+        sectionIntro: 'Review model usage recorded by DSH, usage trends, and your account balance.',
         totalAllIn: 'Total processed',
         totalAllInHint: 'input + cache read + cache write + output',
         today: 'Today',
@@ -149,7 +159,9 @@ window.__ModuleLoader__.load({
         share: 'share',
         trend: 'Last 14 days',
         merged: '{n} duplicate records merged by message id',
-        retained: 'includes {n} deleted sessions · {tokens} retained',
+        retained: 'includes {n} deleted sessions · {tokens}',
+        legacySummary: 'Legacy summary, individual calls not verified',
+        historyNotSaved: 'History not saved',
         dayRetained: '{n} deleted sessions · {tokens}',
         tokens: 'tokens',
         heatmap: 'Daily usage heatmap',
@@ -222,6 +234,8 @@ window.__ModuleLoader__.load({
         effectsPress: 'Card press tilt',
         effectsPressHint: 'The corner under the pointer sinks into the screen',
         lowThresholdLabel: 'Minimum balance',
+        lowThresholdDown: 'Decrease minimum balance',
+        lowThresholdUp: 'Increase minimum balance',
         lowThresholdHint: 'Warn below this value; 0 turns it off',
         lowThresholdOff: 'off',
         lowSettingsNote: 'The reminder opens the official top-up page.',
@@ -262,19 +276,13 @@ window.__ModuleLoader__.load({
 
     const css = `
 /* ==========================================================================
-   花费 · Apple Liquid Glass Bento UI (双主题自适应：深色 / 浅色)
+   消耗 · Apple Liquid Glass Bento UI (双主题自适应：深色 / 浅色)
    宿主切主题靠 body[data-ds-dark-theme]：
      - 深色写在 .ts-page / body[data-ds-dark-theme] .ts-page
      - 浅色写在 body:not([data-ds-dark-theme]) .ts-page
    ========================================================================== */
-/*
- * 浮层统一材质（漂在页面之上的三种浮层共用一套，靠 body 作用域继承，
- * 因为 body 级 popover 不在 .ts-page 里）：
- *   .tstip         顶层悬停浮窗（挂 body，Popover API）
- *   .ts-tip        热力图格子悬停浮窗（页面内绝对定位）
- *   .ts-settings-pop 右上角齿轮的设置浮层
- * 三者都读这几个变量，改一处就全变。
- */
+/* Sidebar tooltips keep their compact floating surface. Spending page callouts
+   and their body-mounted tooltip share the card paint below. */
 body,
 body[data-ds-dark-theme] {
   --ts-float-bg: rgba(24, 26, 33, 0.93);
@@ -288,12 +296,19 @@ body:not([data-ds-dark-theme]) {
   --ts-float-shadow: 0 14px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.96);
   --ts-float-blur: blur(22px) saturate(180%);
 }
-.ts-page,
-body[data-ds-dark-theme] .ts-page {
-  --ts-card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.058) 0%, rgba(255, 255, 255, 0.02) 100%), color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, #0b0c10);
+.ts-page, .tstip[data-spend-page] {
+  --ts-card-bg: var(--ts-card-light), var(--ts-card-tint);
+  --ts-card-light: linear-gradient(180deg, rgba(255, 255, 255, 0.058) 0%, rgba(255, 255, 255, 0.02) 100%);
+  --ts-card-tint: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, #0b0c10);
+  --ts-glass-light: var(--ts-card-light);
+  --ts-glass-shadow-alpha: 0.20;
   --ts-card-border: rgba(255, 255, 255, 0.11);
   --ts-card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(0, 0, 0, 0.24);
   --ts-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+.ts-page,
+body[data-ds-dark-theme] .ts-page {
+
   --ts-divider: rgba(255, 255, 255, 0.085);
   --ts-surface-subtle: rgba(255, 255, 255, 0.045);
   --ts-surface-hover: rgba(255, 255, 255, 0.08);
@@ -328,11 +343,18 @@ body[data-ds-dark-theme] .ts-page {
   --ts-input-bg-focus: rgba(255, 255, 255, 0.085);
 }
 
-body:not([data-ds-dark-theme]) .ts-page {
-  --ts-card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 253, 0.88) 100%), var(--dsw-alias-bg-layer-1);
+body:not([data-ds-dark-theme]) .ts-page,
+body:not([data-ds-dark-theme]) .tstip[data-spend-page] {
+  --ts-card-bg: var(--ts-card-light), var(--ts-card-tint);
+  --ts-card-light: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 253, 0.88) 100%);
+  --ts-card-tint: var(--dsw-alias-bg-layer-1);
+  --ts-glass-light: linear-gradient(180deg, rgba(255,255,255,.18), rgba(248,250,253,.09));
+  --ts-glass-shadow-alpha: 0.085;
   --ts-card-border: rgba(15, 23, 42, 0.085);
   --ts-card-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.96);
   --ts-card-shadow: 0 6px 22px rgba(15, 23, 42, 0.045), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+body:not([data-ds-dark-theme]) .ts-page {
   --ts-divider: rgba(15, 23, 42, 0.075);
   --ts-surface-subtle: rgba(15, 23, 42, 0.032);
   --ts-surface-hover: rgba(15, 23, 42, 0.055);
@@ -429,8 +451,13 @@ body:not([data-ds-dark-theme]) .ts-page {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 6px 4px 32px;
+  /* Native Models and Agent Presets start at the shared slot's top edge. */
+  padding: 0 4px 32px;
   color: var(--dsw-alias-label-primary);
+}
+/* The heading inherits the host font; the cards and their controls keep
+   the ledger's existing typography. */
+.ts-page > :not(.ts-head), .ts-toolbar {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -441,7 +468,6 @@ body:not([data-ds-dark-theme]) .ts-page {
 .ts-circle-dot,
 .ts-bar,
 .ts-bar-fill,
-.ts-grade-pill,
 .ts-account-stale,
 .ts-trend-col,
 .ts-trend-bar,
@@ -469,21 +495,25 @@ body:not([data-ds-dark-theme]) .ts-page {
 
 /* ---------- 顶部栏：极简标题 + 圆形毛玻璃操作键 ---------- */
 .ts-head {
+  --ts-title-size: 16px;
+  --ts-title-leading: 24px;
+  --ts-title-ink-offset: 2px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 2px 2px 4px;
-  flex-wrap: wrap;
+  padding: 0 2px 10px;
 }
-.ts-title {
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.2;
-}
+.ts-head:lang(zh) { --ts-title-ink-offset: 1px; }
+.ts-section-heading { display: grid; gap: 4px; min-width: 0; }
+.ts-config-note { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
+.ts-title, .ts-section-intro { margin: 0; }
+.ts-title { font-size: var(--ts-title-size); line-height: var(--ts-title-leading); font-weight: 500; color: var(--dsw-alias-label-primary); }
+.ts-section-intro { font-size: 14px; line-height: 22px; font-weight: 400; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
 
 .ts-toolbar {
+  /* Align the controls with the first glyph's ink, not its taller line box. */
+  margin-block-start: calc((var(--ts-title-leading) - var(--ts-title-size)) / 2 + var(--ts-title-ink-offset));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -609,38 +639,132 @@ body:not([data-ds-dark-theme]) .ts-page {
 
 /* ---------- 工具栏设置浮层 ---------- */
 .ts-tool-anchor { position: relative; display: inline-flex; }
-.ts-circle-btn-on {
-  background: var(--ts-pill-active-bg);
-  border-color: var(--ts-pill-active-border);
+/* One spring value drives the skin, the original gear and the reveal.
+   Only the absolutely positioned skin changes size; text is never stretched. */
+@property --ts-gear-open {
+  syntax: '<number>';
+  initial-value: 0;
+  inherits: true;
+}
+@property --ts-gear-rebound {
+  syntax: '<number>';
+  initial-value: 1;
+  inherits: true;
+}
+@property --ts-gear-fill {
+  syntax: '<color>';
+  initial-value: transparent;
+  inherits: true;
+}
+@property --ts-gear-stroke {
+  syntax: '<color>';
+  initial-value: transparent;
+  inherits: true;
+}
+.ts-tool-anchor {
+  --ts-gear-open: 0;
+  --ts-gear-rebound: 1;
+  --ts-gear-fill: var(--ts-pill-bg);
+  --ts-gear-stroke: var(--ts-pill-border);
+  --ts-gear-bevel: inset 0 1px 0 rgba(255,255,255,.10);
+  transition: --ts-gear-fill 140ms ease, --ts-gear-stroke 140ms ease;
+}
+.ts-tool-anchor:has(> .ts-circle-btn:hover:not(:disabled)) {
+  --ts-gear-fill: var(--ts-pill-bg-hover);
+  --ts-gear-stroke: var(--ts-pill-active-border);
+}
+.ts-tool-anchor > .ts-circle-btn,
+.ts-tool-anchor > .ts-circle-btn:hover:not(:disabled) {
+  background: var(--ts-gear-fill);
+  border-color: var(--ts-gear-stroke);
+  box-shadow: var(--ts-gear-bevel);
+  /* Hover paint animates on the anchor, for the button AND returning skin.
+     Restoring the button itself must never reanimate from transparent. */
+  transition: transform 120ms ease;
+}
+.ts-tool-anchor > .ts-circle-btn.ts-jelly { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ts-tool-anchor, .ts-tool-anchor > .ts-circle-btn { transition: none; }
+}
+.ts-settings-gear-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  corner-shape: round;
+  pointer-events: none;
+  scale: var(--ts-gear-rebound);
+}
+.ts-tool-anchor > .ts-circle-btn:focus-visible { outline: none; }
+.ts-tool-anchor > .ts-circle-btn:focus-visible .ts-settings-gear-face {
+  /* This is the same element and ring on both sides of the handoff. */
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--ts-blue));
+  outline-offset: 2px;
+}
+.ts-tool-anchor[data-present] { z-index: 20; }
+.ts-tool-anchor[data-present] > .ts-circle-btn,
+.ts-tool-anchor[data-present] > .ts-circle-btn:hover:not(:disabled) {
+  z-index: 1;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  opacity: clamp(0, calc((0.42 - var(--ts-gear-open)) * 4), 1);
 }
 .ts-settings-pop {
   position: absolute;
-  top: calc(100% + 8px);
+  left: var(--ts-pop-x, auto);
   right: 0;
-  z-index: 20;
-  width: 268px;
-  padding: 14px 15px 13px;
-  border-radius: 14px;
-  border: 1px solid var(--ts-float-border);
-  background: var(--ts-float-bg);
-  -webkit-backdrop-filter: var(--ts-float-blur);
-  backdrop-filter: var(--ts-float-blur);
-  box-shadow: var(--ts-float-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  /* 从齿轮正下方弹出：以右上角为原点缩放，配合淡入。 */
-  transform-origin: 100% 0;
-  animation: ts-float-in 200ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
-}
-/* 关闭时先挂这个类播退场，播完由父组件卸载。 */
-.ts-settings-pop.ts-float-leaving {
-  animation: ts-float-out 150ms cubic-bezier(0.4, 0, 1, 1) both;
+  top: var(--ts-pop-y, calc(100% + 8px));
+  width: var(--ts-pop-w, 268px);
   pointer-events: none;
 }
-@media (prefers-reduced-motion: reduce) {
-  .ts-settings-pop, .ts-settings-pop.ts-float-leaving { animation: none; }
+.ts-settings-surface {
+  position: absolute;
+  pointer-events: none;
+  --ts-left: calc(1 - var(--ts-gear-open));
+  left: calc(var(--ts-gear-x) * var(--ts-left));
+  top: calc(var(--ts-gear-y) * var(--ts-left));
+  width: calc(var(--ts-gear-w) + (100% - var(--ts-gear-w)) * var(--ts-gear-open));
+  height: calc(var(--ts-gear-h) + (100% - var(--ts-gear-h)) * var(--ts-gear-open));
+  /* Near contact retain the button's corner proportions, not a fixed pixel
+     radius. The same circle then scales as one piece through the rebound. */
+  --ts-corner-t: clamp(0, calc((var(--ts-gear-open) - .16) / .84), 1);
+  --ts-sheet-weight: calc(var(--ts-corner-t) * var(--ts-corner-t) * (3 - 2 * var(--ts-corner-t)));
+  --ts-button-weight: calc(1 - var(--ts-sheet-weight));
+  --ts-sheet-radius: calc(22px * var(--ts-sheet-weight));
+  border-radius:
+    calc(var(--ts-tl-x, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius))
+    calc(var(--ts-tr-x, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius))
+    calc(var(--ts-br-x, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius))
+    calc(var(--ts-bl-x, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius)) /
+    calc(var(--ts-tl-y, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius))
+    calc(var(--ts-tr-y, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius))
+    calc(var(--ts-br-y, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius))
+    calc(var(--ts-bl-y, 50%) * var(--ts-button-weight) + var(--ts-sheet-radius));
+  corner-shape: round;
+  corner-shape: superellipse(calc(1 + 0.5 * var(--ts-sheet-weight)));
+  scale: var(--ts-gear-rebound);
 }
+.ts-settings-surface::before, .ts-settings-surface::after {
+  /* The host sets superellipse on pseudo-elements too: opt both painted
+     skins into this exact curve, otherwise only their invisible box is round. */
+  content: ""; position: absolute; inset: 0; border-radius: inherit; corner-shape: inherit; box-sizing: border-box;
+}
+.ts-settings-surface::before { opacity: clamp(0, calc(var(--ts-gear-open) * 2.8), 1); }
+.ts-settings-surface::after {
+  border: 1px solid var(--ts-gear-stroke);
+  background: var(--ts-gear-fill);
+  box-shadow: var(--ts-gear-bevel);
+  opacity: clamp(0, calc(1 - var(--ts-gear-open) * 2.8), 1);
+}
+.ts-settings-content {
+  position: relative; box-sizing: border-box; display: flex; flex-direction: column;
+  gap: 10px; padding: 15px 16px 14px; max-height: var(--ts-pop-max-h, 80vh);
+  overflow: auto; overscroll-behavior: contain; border-radius: 22px;
+  opacity: clamp(0, calc((var(--ts-gear-open) - 0.46) * 1.86), 1);
+}
+.ts-tool-anchor[data-interactive] .ts-settings-content { pointer-events: auto; }
 .ts-pop-section { display: flex; flex-direction: column; gap: 8px; }
 .ts-pop-head {
   display: flex;
@@ -723,14 +847,35 @@ body:not([data-ds-dark-theme]) .ts-page {
 }
 
 /* ---------- Bento 毛玻璃圆角卡片 ---------- */
-.ts-card {
-  position: relative;
+.ts-card, .ts-page .ts-settings-surface::before, .ts-page .ts-tip, .tstip[data-spend-page] {
   border: 1px solid var(--ts-card-border);
-  border-radius: 22px;
   background: var(--ts-card-bg);
   backdrop-filter: blur(22px) saturate(150%);
   -webkit-backdrop-filter: blur(22px) saturate(150%);
   box-shadow: var(--ts-card-sheen), var(--ts-card-shadow);
+}
+/* Spending popups inherit the card border, sheen, shadow and an opaque fallback.
+   The glass variant reveals a little of the page, not a second palette. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .ts-page .ts-settings-surface::before, .ts-page .ts-tip, .tstip[data-spend-page] {
+    background: var(--ts-glass-light), color-mix(in srgb, var(--ts-card-tint) 68%, transparent);
+    border-color: transparent;
+    box-shadow: 0 10px 28px rgb(0 0 0 / var(--ts-glass-shadow-alpha));
+    -webkit-backdrop-filter: blur(24px) saturate(125%);
+    backdrop-filter: blur(24px) saturate(125%);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .ts-page .ts-settings-surface::before, .ts-page .ts-tip, .tstip[data-spend-page] {
+    background: var(--ts-card-bg);
+    border-color: var(--ts-card-border);
+    box-shadow: var(--ts-card-sheen), var(--ts-card-shadow);
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+}
+.ts-card {
+  position: relative;
+  border-radius: 22px;
   overflow: hidden;
   transition: border-color 180ms ease;
 }
@@ -859,7 +1004,7 @@ body:not([data-ds-dark-theme]) .ts-page {
   font-variant-numeric: tabular-nums;
 }
 
-/* 底部三栏核心数字（中栏略宽保证「缓存命中率」完整展示，等级胶囊轻巧贴合数字旁） */
+/* 底部三栏核心数字（中栏略宽保证「缓存命中率」完整展示，等级文字贴合数字旁） */
 .ts-hero-subgrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
@@ -893,23 +1038,30 @@ body:not([data-ds-dark-theme]) .ts-page {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.ts-grade-pill {
+.ts-cache-grade {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 16px;
   min-width: 17px;
   padding: 0 5px;
-  border-radius: 999px;
+  color: var(--ts-cache-grade-ink);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0;
   line-height: 1;
   flex: none;
 }
-.ts-grade-pill-good { background: var(--ts-green-soft); color: var(--ts-green); }
-.ts-grade-pill-mid { background: var(--ts-amber-soft); color: var(--ts-amber); }
-.ts-grade-pill-low { background: var(--ts-red-soft); color: var(--ts-red); }
+.ts-cache-grade-good { --ts-cache-grade-ink: var(--ts-green); }
+.ts-cache-grade-mid { --ts-cache-grade-ink: var(--ts-amber); }
+.ts-cache-grade-low { --ts-cache-grade-ink: var(--ts-red); }
+body[data-ds-dark-theme] .ts-cache-grade-low {
+  --ts-cache-grade-ink: color-mix(in srgb, var(--ts-red) 80%, var(--dsw-alias-label-primary));
+}
+body:not([data-ds-dark-theme]) .ts-cache-grade {
+  /* Keep the small letter legible against the light card without a badge. */
+  color: color-mix(in srgb, var(--ts-cache-grade-ink) 56%, var(--dsw-alias-label-primary));
+}
 
 /* 右卡：DeepSeek 账户与峰谷 */
 .ts-account-card {
@@ -1444,11 +1596,6 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
   width: 204px;
   padding: 10px 12px;
   border-radius: 14px;
-  border: 1px solid var(--ts-float-border);
-  background: var(--ts-float-bg);
-  -webkit-backdrop-filter: var(--ts-float-blur);
-  backdrop-filter: var(--ts-float-blur);
-  box-shadow: var(--ts-float-shadow);
   pointer-events: none;
   transform: translateX(-50%);
   box-sizing: border-box;
@@ -1675,7 +1822,7 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
 .tsb-low-action:hover { filter: brightness(1.08); }
 .tsb-low-action:active { transform: scale(0.98); }
 
-/* 花费页的低余额提醒设置 */
+/* 消耗页的低余额提醒设置 */
 .ts-low { display: flex; flex-direction: column; gap: 10px; }
 .ts-low-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ts-low-label { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
@@ -1696,7 +1843,7 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
   width: 100%;
   box-sizing: border-box;
   height: 36px;
-  padding: 0 12px 0 27px;
+  padding: 0 60px 0 27px;
   border: 1px solid var(--ts-pill-border);
   border-radius: 12px;
   background: var(--ts-input-bg);
@@ -1706,6 +1853,30 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+.ts-low-input[type='number'] { appearance: textfield; }
+.ts-low-input::-webkit-inner-spin-button,
+.ts-low-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.ts-low-steppers {
+  position: absolute;
+  inset-inline-end: 4px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.ts-low-steppers .ts-step-btn {
+  width: 25px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.ts-low-steppers .ts-step-btn:focus-visible {
+  outline: 2px solid var(--ts-blue);
+  outline-offset: -2px;
+}
+.ts-low-steppers .ts-step-btn svg { width: 11px; height: 11px; }
+@media (prefers-reduced-motion: reduce) {
+  .ts-low-steppers .ts-step-btn { transition: none; }
 }
 .ts-low-input:focus {
   outline: none;
@@ -1755,7 +1926,7 @@ body:not([data-ds-dark-theme]) .ts-cell.ts-cell-paint-l0.ts-cell-selected {
 .ts-tl-compact .ts-tl-mark { width: 2.5px; height: 2.5px; }
 .ts-tl-hours { display: flex; justify-content: space-between; margin-top: 2px; font-size: 9px; line-height: 1.2; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
-/* 全插件唯一的顶层 Popover 浮窗：材质统一读 --ts-float-*，这里只留内容色 */
+/* Shared top-layer tooltip: the spending page supplies its own card tint. */
 .tstip,
 body[data-ds-dark-theme] .tstip {
   --tstip-div: rgba(255, 255, 255, 0.09);
@@ -2152,7 +2323,7 @@ body:not([data-ds-dark-theme]) .tstip {
     }
 
     /**
-     * 花费页的模型展示名：只做展示归一化，不改统计口径。
+     * 消耗页的模型展示名：只做展示归一化，不改统计口径。
      *
      * 同一个模型在日志里至少有三种写法——`deepseek-v4.1-flash`、
      * `DeepSeek-V4.1-Flash`、`deepseek/deepseek-v4.1-flash-1214-free`——去掉
@@ -2818,6 +2989,7 @@ body:not([data-ds-dark-theme]) .tstip {
           if (host === undefined) return;
           // 若正处在退场计时里：取消它，复用当前节点重新淡入。
           cancelHide();
+          host.toggleAttribute('data-spend-page', Boolean(target.closest?.('.ts-page')));
           const wasVisible = visible;
           host.textContent = '';
           build(content, host);
@@ -3048,7 +3220,7 @@ body:not([data-ds-dark-theme]) .tstip {
     }
 
     /**
-     * 充值提醒设置的唯一来源。侧栏与花费页输入框都订阅它——
+     * 充值提醒设置的唯一来源。侧栏与消耗页输入框都订阅它——
      * 否则两处各自 useState，在设置页改完阈值侧栏根本不知道。
      */
     function createLowBalanceStore() {
@@ -4031,7 +4203,7 @@ body:not([data-ds-dark-theme]) .tstip {
     }
 
     /**
-     * 设置主页面侧栏里「花费」那一项的导航图标（钱包线性标记，与原来自绘的
+     * 设置主页面侧栏里「消耗」那一项的导航图标（钱包线性标记，与原来自绘的
      * 图标同一笔画）。走官方 settings.section.icon 槽位渲染，尺寸由宿主传入，
      * 颜色跟随所在行的 currentColor。
      */
@@ -4054,12 +4226,15 @@ body:not([data-ds-dark-theme]) .tstip {
       );
     }
 
-    /** 花费页的余额提醒：只留最低余额，0 表示关闭提醒。 */
+    /** 消耗页的余额提醒：只留最低余额，0 表示关闭提醒。 */
     function LowBalanceSettings(props) {
       const t = props.t;
       // 设置缺席时按「关闭」渲染：一个缺失的 prop 不该把整页打掉。
       const settings = props.settings ?? { threshold: 0, dismissed: '' };
       const [draft, setDraft] = React.useState(String(settings.threshold || ''));
+      const inputId = React.useId();
+      const hintId = inputId + '-hint';
+      const disabled = props.disabled === true;
       React.useEffect(() => {
         setDraft(String(settings.threshold || ''));
       }, [settings.threshold]);
@@ -4068,6 +4243,24 @@ body:not([data-ds-dark-theme]) .tstip {
         // 改阈值时清掉「知道了」的静默标记：新阈值应该重新提醒。
         writeLowBalanceSettings({ ...settings, threshold, dismissed: '', dismissedAt: 0 });
       };
+      const step = (direction) => {
+        const input = props.inputRef?.current;
+        if (!input || input.disabled || input.readOnly) return;
+        input.focus({ preventScroll: true });
+        // Keep native increment/decrement rules and the existing React change / blur commit.
+        if (direction > 0) input.stepUp(); else input.stepDown();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const stepButton = (direction, label, isDisabled) => h('button', {
+        type: 'button',
+        className: 'ts-step-btn',
+        'aria-label': t(label),
+        disabled: isDisabled,
+        // Do not blur (which would commit pending edits) before a pointer step.
+        onPointerDown: (event) => { if (event.button === 0) event.preventDefault(); },
+        onClick: () => step(direction),
+      }, h('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', strokeWidth: '1.4', strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+        h('path', { d: direction < 0 ? 'm3 4.5 3 3 3-3' : 'm3 7.5 3-3 3 3' })));
       // 点过提醒条上的 × 就会按当前阈值静默；这里给一个恢复入口，
       // 否则用户只会看到「提醒不见了」却不知道去哪开。
       const silenced = settings.threshold > 0
@@ -4075,24 +4268,31 @@ body:not([data-ds-dark-theme]) .tstip {
         && settings.dismissedAt > 0
         && Date.now() - settings.dismissedAt < LOW_DISMISS_TTL_MS;
       return h('div', { className: 'ts-low' },
-        h('label', { className: 'ts-low-field' },
-          h('span', { className: 'ts-low-label' }, t('lowThresholdLabel')),
+        h('div', { className: 'ts-low-field' },
+          h('label', { className: 'ts-low-label', htmlFor: inputId }, t('lowThresholdLabel')),
           h('div', { className: 'ts-low-input-wrap' },
             h('span', { className: 'ts-low-prefix', 'aria-hidden': 'true' }, '¥'),
             h('input', {
               ref: props.inputRef,
+              id: inputId,
+              'aria-describedby': hintId,
               className: 'ts-low-input',
               type: 'number',
               min: 0,
               step: '0.01',
+              disabled,
               value: draft,
               placeholder: t('lowThresholdOff'),
               onChange: (event) => setDraft(event.target.value),
               onBlur: commit,
               onKeyDown: (event) => { if (event.key === 'Enter') commit(); },
             }),
+            h('div', { className: 'ts-low-steppers' },
+              stepButton(-1, 'lowThresholdDown', disabled || Number(draft) <= 0),
+              stepButton(1, 'lowThresholdUp', disabled),
+            ),
           ),
-          h('span', { className: 'ts-low-hint' }, t('lowThresholdHint')),
+          h('span', { className: 'ts-low-hint', id: hintId }, t('lowThresholdHint')),
         ),
         silenced
           ? h('div', { className: 'ts-low-silent' },
@@ -4108,8 +4308,8 @@ body:not([data-ds-dark-theme]) .tstip {
     }
 
     /**
-     * 「今日花费」的小型订阅源：跟随 summary 路由的 30 秒内存缓存，
-     * 侧栏与花费页共享同一份数据，不额外发请求。
+     * 「今日用量」的小型订阅源：跟随 summary 路由的 30 秒内存缓存，
+     * 侧栏与消耗页共享同一份数据，不额外发请求。
      */
     function useTodaySpend(enabled) {
       const [today, setToday] = React.useState(null);
@@ -4159,7 +4359,7 @@ body:not([data-ds-dark-theme]) .tstip {
       }
     }
 
-    /** 统一的苹果风 4 列官方价目毛玻璃浮窗内容（花费页账户徽章悬停展示）。 */
+    /** 统一的苹果风 4 列官方价目毛玻璃浮窗内容（消耗页账户徽章悬停展示）。 */
     function buildPricePopover(peak, today, t) {
       const off = peak.kind === 'off';
       const slot = off ? 'offPeak' : 'peak';
@@ -4256,7 +4456,7 @@ body:not([data-ds-dark-theme]) .tstip {
       );
     }
 
-    /**「花费」页右上方 Bento 卡：账户余额、赠金、徽章与 24 小时峰谷状态。 */
+    /**「消耗」页右上方 Bento 卡：账户余额、赠金、徽章与 24 小时峰谷状态。 */
     function AccountBentoCard(props) {
       const t = props.t;
       const tip = props.tip;
@@ -4313,33 +4513,166 @@ body:not([data-ds-dark-theme]) .tstip {
       );
     }
 
-    /**
-     * 让条件渲染的浮层在关闭时多留一会儿，好播放退场动画。
-     *
-     * 返回 { mounted, leaving }：open 变 false 后 mounted 仍为 true 且 leaving
-     * 为 true，等 duration 毫秒后才真正卸载并复位 leaving。
-     * 在这段时间里把 `ts-float-leaving`（或对应类）挂到浮层上即可。
-     */
-    function usePresence(open, duration) {
-      const [mounted, setMounted] = React.useState(open);
-      const [leaving, setLeaving] = React.useState(false);
-      React.useEffect(() => {
-        if (open) {
-          setMounted(true);
-          setLeaving(false);
-          return undefined;
-        }
-        if (!mounted) return undefined;
-        setLeaving(true);
-        const timer = window.setTimeout(() => {
-          setMounted(false);
-          setLeaving(false);
-        }, duration);
-        return () => window.clearTimeout(timer);
-      }, [open, mounted, duration]);
-      return { mounted, leaving };
+    // Convert the trigger's computed radii to the same used corner proportions
+    // as CSS. In particular 32px with a 999px radius is a 50% circle, not 999px.
+    function matchGearCorners(trigger, panel) {
+      const style = getComputedStyle(trigger);
+      const w = Math.max(1, trigger.offsetWidth), h = Math.max(1, trigger.offsetHeight);
+      const names = ['tl', 'tr', 'br', 'bl'];
+      const properties = ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'];
+      const length = (part, side) => {
+        if (part.endsWith('%')) return Number(part.slice(0, -1)) / 100;
+        if (part.endsWith('px')) return Number(part.slice(0, -2)) / side;
+        // Computed calc() can retain percentages. Resolve against this axis.
+        try {
+          const px = part.replace(/([+-]?(?:\d+\.?\d*|\.\d+))%/g, (_, n) => Number(n)*side/100 + 'px');
+          return window.CSSNumericValue.parse(px).to('px').value / side;
+        } catch { return .5; }
+      };
+      const axes = properties.map((corner) => {
+        const value = style['border' + corner + 'Radius'];
+        let depth = 0;
+        const divider = [...value].findIndex((ch) => {
+          if (ch === '(') depth++;
+          if (ch === ')') depth--;
+          return ch === ' ' && depth === 0;
+        });
+        const x = divider < 0 ? value : value.slice(0, divider);
+        const y = divider < 0 ? value : value.slice(divider + 1).trim();
+        return [Math.max(0, length(x,w)), Math.max(0, length(y,h))];
+      });
+      const [tl,tr,br,bl] = axes;
+      const factor = 1 / Math.max(1, tl[0]+tr[0], br[0]+bl[0], tl[1]+bl[1], tr[1]+br[1]);
+      for (let i = 0; i < names.length; i++) {
+        panel.style.setProperty('--ts-' + names[i] + '-x', 100*factor*axes[i][0] + '%');
+        panel.style.setProperty('--ts-' + names[i] + '-y', 100*factor*axes[i][1] + '%');
+      }
     }
 
+    // Fit the final sheet to the actual settings scrollport. Source and destination
+    // are measured in the same frame, so narrow layouts and dragged buttons agree.
+    function positionGearSheet(anchor, trigger, panel) {
+      const a = anchor.getBoundingClientRect(), g = trigger.getBoundingClientRect();
+      matchGearCorners(trigger, panel);
+      let l = 0, r = document.documentElement.clientWidth, t = 0, b = document.documentElement.clientHeight;
+      for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {
+        const style = getComputedStyle(el);
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+        const box = el.getBoundingClientRect();
+        if (style.overflowX !== 'visible') { l = Math.max(l, box.left + el.clientLeft); r = Math.min(r, box.left + el.clientLeft + el.clientWidth); }
+        if (style.overflowY !== 'visible') { t = Math.max(t, box.top + el.clientTop); b = Math.min(b, box.top + el.clientTop + el.clientHeight); }
+      }
+      const set = (name, n) => panel.style.setProperty(name, n + 'px');
+      const width = Math.min(268, Math.max(1, r-l-12));
+      set('--ts-pop-w', width);
+      const x = Math.max(l+6, Math.min(g.right-width, r-width-6));
+      const available = Math.max(1, b-t-12);
+      set('--ts-pop-max-h', available);
+      const height = panel.offsetHeight;
+      const down = g.bottom+8, up = g.top-height-8;
+      const y = Math.max(t+6, Math.min(down+height <= b-6 || up < t+6 ? down : up, b-height-6));
+      set('--ts-pop-x', x-a.left); set('--ts-pop-y', y-a.top);
+      set('--ts-gear-x', g.left-x); set('--ts-gear-y', g.top-y);
+      set('--ts-gear-w', g.width); set('--ts-gear-h', g.height);
+    }
+
+    function useGearSheet(open, setOpen, anchorRef, buttonRef, inputRef) {
+      const [held, setHeld] = React.useState(false);
+      const panelRef = React.useRef(null), motion = React.useRef(null);
+      const mounted = open || held;
+      React.useLayoutEffect(() => {
+        if (!mounted) return undefined;
+        const a = anchorRef.current, btn = buttonRef.current, panel = panelRef.current;
+        const place = () => positionGearSheet(a, btn, panel);
+        place();
+        const observer = new ResizeObserver(place);
+        observer.observe(panel); observer.observe(a);
+        const dismissOnScroll = (event) => {
+          const scroller = event.target;
+          if (scroller !== window && !scroller?.contains?.(a)) return;
+          // The scrollport moved under the anchor. Dismiss before painting the
+          // next frame instead of letting the floating surface chase the button.
+          if (panel.contains(a.ownerDocument.activeElement)) btn.focus({ preventScroll: true });
+          motion.current?.cancel(); motion.current = null;
+          a.style.setProperty('--ts-gear-open', '0');
+          a.style.setProperty('--ts-gear-rebound', '1');
+          ReactDOM.flushSync(() => {
+            setOpen(false);
+            setHeld(false);
+          });
+        };
+        window.addEventListener('resize', place);
+        window.addEventListener('scroll', dismissOnScroll, true);
+        return () => {
+          observer.disconnect();
+          window.removeEventListener('resize', place);
+          window.removeEventListener('scroll', dismissOnScroll, true);
+          motion.current?.cancel(); motion.current = null;
+        };
+      }, [mounted]);
+      React.useLayoutEffect(() => {
+        const a = anchorRef.current, panel = panelRef.current, btn = buttonRef.current;
+        if (!panel || !a || !btn) return undefined;
+        const key = '--ts-gear-open', rebound = '--ts-gear-rebound';
+        const pose = getComputedStyle(a);
+        const from = Number(pose.getPropertyValue(key)) || 0;
+        const fromScale = Number(pose.getPropertyValue(rebound)) || 1;
+        if (open) setHeld(true);
+        // Read the current pose before cancelling: a fast toggle reverses in place.
+        a.style.setProperty(key, String(from));
+        a.style.setProperty(rebound, String(fromScale));
+        motion.current?.cancel(); motion.current = null;
+        positionGearSheet(a, btn, panel);
+        const target = open ? 1 : 0, distance = Math.abs(target-from);
+        const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+        let alive = true;
+        const finish = () => {
+          if (!alive) return;
+          a.style.setProperty(key, String(target));
+          a.style.setProperty(rebound, '1');
+          motion.current?.cancel(); motion.current = null;
+          a.toggleAttribute('data-interactive', open);
+          panel.inert = !open;
+          if (!open) setHeld(false);
+          else if (document.activeElement === btn || document.activeElement === document.body) {
+            inputRef.current?.focus?.({ preventScroll: true });
+          }
+        };
+        a.removeAttribute('data-interactive');
+        panel.inert = true;
+        if ((distance < .001 && Math.abs(fromScale-1) < .001)
+            || media.matches || !window.CSS?.registerProperty || !a.animate) {
+          finish();
+          return undefined;
+        }
+        const travel = Math.max(75, (open ? 330 : 245)*Math.min(1,distance));
+        const duration = travel + (open ? 0 : 150);
+        const frames = open ? [
+          { [key]: from, [rebound]: fromScale, easing: 'cubic-bezier(.22,.70,.25,1)' },
+          { [key]: 1+.014*Math.min(1,distance), [rebound]: 1, offset: .76, easing: 'ease-out' },
+          { [key]: 1, [rebound]: 1 }
+        ] : [
+          { [key]: from, [rebound]: fromScale, easing: 'cubic-bezier(.42,0,.36,1)' },
+          // The sheet has landed. This is still the same skin; only its centered scale rebounds.
+          { [key]: 0, [rebound]: 1, offset: travel/duration, easing: 'ease-out' },
+          { [key]: 0, [rebound]: .92, offset: (travel+43)/duration, easing: 'ease-in-out' },
+          { [key]: 0, [rebound]: 1.023, offset: (travel+98)/duration, easing: 'ease-out' },
+          { [key]: 0, [rebound]: 1 },
+        ];
+        const anim = a.animate(frames, { duration, fill: 'forwards' });
+        motion.current = anim;
+        anim.onfinish = finish;
+        const onReduce = e => { if (e.matches) finish(); };
+        media.addEventListener('change', onReduce);
+        return () => {
+          alive = false;
+          media.removeEventListener('change', onReduce);
+          // Leave the live pose intact for the next direction to sample.
+          anim.onfinish = null;
+        };
+      }, [open, mounted]);
+      return { mounted, panelRef };
+    }
 
     function TokenSpendPage({ t, store, tip }) {
       const [data, setData] = React.useState(null);
@@ -4352,8 +4685,6 @@ body:not([data-ds-dark-theme]) .tstip {
       const [hoverLeaving, setHoverLeaving] = React.useState(false);
       const [heatMetric, setHeatMetric] = React.useState('total');
       const [settingsOpen, setSettingsOpen] = React.useState(false);
-      // 关闭后多留 160ms 播退场动画（150ms 动画 + 一点余量）。
-      const settingsPresence = usePresence(settingsOpen, 160);
       /*
        * 刷新按钮的结果反馈：'ok' | 'fail' | null。
        * 成功后短暂变成绿色对号、失败变成红色叉号，随后自动回到普通刷新图标。
@@ -4371,6 +4702,7 @@ body:not([data-ds-dark-theme]) .tstip {
       useEdgePressure(pageRef, effects.cardPress);
       const refreshBtnRef = useJellyDrag({ enabled: effects.jellyDrag });
       const settingsBtnRef = useJellyDrag({ enabled: effects.jellyDrag });
+      const sheet = useGearSheet(settingsOpen, setSettingsOpen, settingsRef, settingsBtnRef, thresholdInputRef);
       const staleTimerRef = React.useRef(null);
       const refreshOutcomeTimerRef = React.useRef(null);
       const hoverTimerRef = React.useRef(null);
@@ -4496,17 +4828,16 @@ body:not([data-ds-dark-theme]) .tstip {
           setSettingsOpen(false);
         };
         const onKeyDown = (event) => {
-          if (event.key === 'Escape') setSettingsOpen(false);
+          if (event.key !== 'Escape' || event.defaultPrevented) return;
+          event.preventDefault();
+          settingsBtnRef.current?.focus?.({ preventScroll: true });
+          setSettingsOpen(false);
         };
         document.addEventListener('pointerdown', onPointerDown, true);
         document.addEventListener('keydown', onKeyDown);
-        const focusTimer = window.setTimeout(() => {
-          thresholdInputRef.current?.focus?.({ preventScroll: true });
-        }, 120);
         return () => {
           document.removeEventListener('pointerdown', onPointerDown, true);
           document.removeEventListener('keydown', onKeyDown);
-          window.clearTimeout(focusTimer);
         };
       }, [settingsOpen]);
 
@@ -4526,6 +4857,7 @@ body:not([data-ds-dark-theme]) .tstip {
             data.skipped > 0 ? t('skipped').replace('{n}', String(data.skipped)) : '',
             data.duplicates > 0 ? t('merged').replace('{n}', fmtInt(data.duplicates)) : '',
             retainedDecor,
+            data.retentionPersisted === false ? t('historyNotSaved') : '',
           ].filter((part) => part.length > 0).join(' · ');
       const budget = data?.budget && typeof data.budget === 'object' ? data.budget : { tokens: 0, source: 'auto' };
       const budgetTokens = Number.isFinite(budget.tokens) ? budget.tokens : 0;
@@ -4542,9 +4874,9 @@ body:not([data-ds-dark-theme]) .tstip {
         : 'ts-bar-fill';
       const cacheHitRate = Number.isFinite(data?.cacheHitRate) ? data.cacheHitRate : 0;
       const grade = cacheHitRate >= 0.7 ? 'A' : cacheHitRate >= 0.5 ? 'B' : cacheHitRate >= 0.3 ? 'C' : 'D';
-      const gradeClass = grade === 'A' || grade === 'B' ? 'ts-grade-pill-good'
-        : grade === 'C' ? 'ts-grade-pill-mid'
-        : 'ts-grade-pill-low';
+      const gradeClass = grade === 'A' || grade === 'B' ? 'ts-cache-grade-good'
+        : grade === 'C' ? 'ts-cache-grade-mid'
+        : 'ts-cache-grade-low';
 
       const heatValueOf = (counters) => {
         if (!counters) return 0;
@@ -4996,6 +5328,9 @@ body:not([data-ds-dark-theme]) .tstip {
         h(
           'div',
           { className: 'ts-detail-total' },
+          selectedDay?.legacySummary === true && data?.legacyHistory?.days > 0
+            ? h('span', { className: 'ts-meta-inline ts-day-legacy' }, t('legacySummary'))
+            : null,
           selectedDay?.deletedSessions > 0
             ? h(
                 'span',
@@ -5343,7 +5678,7 @@ body:not([data-ds-dark-theme]) .tstip {
               'div',
               { className: 'ts-hero-stat-val' },
               h('span', null, fmtPercent(cacheHitRate)),
-              h('span', { className: `ts-grade-pill ${gradeClass}` }, grade),
+              h('span', { className: `ts-cache-grade ${gradeClass}` }, grade),
             ),
           ),
           h(
@@ -5417,7 +5752,10 @@ body:not([data-ds-dark-theme]) .tstip {
         h(
           'div',
           { className: 'ts-head' },
-          h('div', { className: 'ts-title' }, t('title')),
+          h('div', { className: 'ts-section-heading' },
+            h('h2', { className: 'ts-title' }, t('title')),
+            h('p', { className: 'ts-section-intro' }, t('sectionIntro')),
+          ),
           h(
             'div',
             { className: 'ts-toolbar' },
@@ -5439,27 +5777,31 @@ body:not([data-ds-dark-theme]) .tstip {
                 h('span', { className: 'ts-refresh-ico', 'data-ico': 'cross' }, h(IconCross)),
               ),
             ),
-            h('div', { className: 'ts-tool-anchor', ref: settingsRef },
+            h('div', { className: 'ts-tool-anchor', ref: settingsRef, 'data-present': sheet.mounted ? '' : undefined },
               h(
                 'button',
                 {
                   ref: settingsBtnRef,
                   type: 'button',
-                  className: `ts-circle-btn${settingsOpen ? ' ts-circle-btn-on' : ''}`,
+                  className: 'ts-circle-btn',
                   'aria-label': t('settingsTip'),
                   'aria-expanded': settingsOpen ? 'true' : 'false',
                   'aria-haspopup': 'dialog',
                   onClick: () => setSettingsOpen((open) => !open),
                 },
-                h(IconSettings),
-                lowSettings.threshold > 0 ? h('span', { className: 'ts-circle-dot', 'aria-hidden': 'true' }) : null,
+                h('span', { className: 'ts-settings-gear-face', 'aria-hidden': 'true' },
+                  h(IconSettings),
+                  lowSettings.threshold > 0 ? h('span', { className: 'ts-circle-dot' }) : null,
+                ),
               ),
-              settingsPresence.mounted
+              sheet.mounted
                 ? h('div', {
-                    className: `ts-settings-pop${settingsPresence.leaving ? ' ts-float-leaving' : ''}`,
+                    className: 'ts-settings-pop', ref: sheet.panelRef,
                     role: 'dialog',
                     'aria-label': t('settingsTip'),
                   },
+                    h('div', { className: 'ts-settings-surface', 'aria-hidden': 'true' }),
+                    h('div', { className: 'ts-settings-content' },
                     h('div', { className: 'ts-pop-section' },
                       h('div', { className: 'ts-pop-head' },
                         t('lowSettingsTitle'),
@@ -5485,6 +5827,7 @@ body:not([data-ds-dark-theme]) .tstip {
                         checked: effects.cardPress,
                         onChange: (next) => getEffectsStore().set({ ...effects, cardPress: next }),
                       }),
+                    ),
                     ),
                   )
                 : null,
@@ -5549,12 +5892,22 @@ body:not([data-ds-dark-theme]) .tstip {
           inject: () => ({ store: account }),
         }, (props) => h(PluginBoundary, { t: props.t }, h(SidebarBalanceCard, props))));
 
-        // 设置侧栏「花费」那一项的导航图标：走官方 settings.section.icon 槽位，
+        // 设置侧栏「消耗」那一项的导航图标：走官方 settings.section.icon 槽位，
         // 注册 id 与 settings.section 的 id 相同（宿主按它匹配），不改宿主 DOM。
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
           id: 'token-spend',
         }, SettingsSectionIcon));
+
+        // With a row-specific configuration, DSH no longer embeds this row's
+        // settings.section in Plugins. Keep the ledger itself in Settings.
+        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+          name: 'plugins.row.config',
+          key: SPEND_ROW_KEY,
+          locale: NS,
+        }, ({ view, t: rowText }) => view === 'page'
+          ? h('p', { className: 'ts-config-note' }, (rowText ?? t)('rowConfigNote'))
+          : null));
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
