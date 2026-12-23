@@ -1,19 +1,19 @@
 # 消耗 · dsh-spend-ledger
 
-![消耗 1.6.2：真实插件界面，演示数据](https://cdn.jsdelivr.net/npm/dsh-spend-ledger@1.6.2/assets/promo.png)
+![消耗 1.6.3：真实插件界面，演示数据](https://cdn.jsdelivr.net/gh/xiaobaga281/dsh-spend-ledger@v1.6.3/assets/promo.png)
 
-`npm i dsh-spend-ledger` · [GitHub](https://github.com/xiaobaga281/dsh-spend-ledger)
+`npm i dsh-spend-ledger` · [GitHub](https://github.com/xiaobaga281/dsh-spend-ledger) · [最新 Release（.tgz）](https://github.com/xiaobaga281/dsh-spend-ledger/releases/latest)
 
 **查看 DSH 记录的 Token 用量。** 左侧栏底部（「已登录 DeepSeek」上方）常驻一行余额与峰谷状态；设置里加一页「消耗」：汇总本机会话日志记录的用量，提供热力图、构成图、14 天趋势和当天明细——不联网读账单、不另建数据库。
 
 > 如果这个插件帮到了你，欢迎去 [GitHub 仓库](https://github.com/xiaobaga281/dsh-spend-ledger) 点个 **Star** ⭐
 > 问题反馈 / 功能建议：**QQ 2121038621**
 
-## 本版更新（v1.6.2）
+## 本版更新（v1.6.3）
 
-- **名称与入口**：中文显示名统一为「消耗」。完整统计只在「设置 → 消耗」展示，插件详情不再重复加载。
-- **界面**：标题和工具栏与宿主对齐，设置浮层沿按钮展开和收回，外层滚动时关闭；最低余额使用圆角步进控件，缓存命中评级改为纯字母。
-- **统计口径**：汇总 DSH 记录的用量，借助可识别的调用回执去重并保留以前记录的用量。旧版汇总缺少逐笔标识，保留原值并注明未逐笔核对；未保存历史时显示提示，不把统计当作供应商账单。
+- **拖拽手感升级**：右上角刷新、设置按钮拖拽拉伸与回弹更连贯顺滑，回弹不再被图标切换或界面刷新打断；热力图指标胶囊按住拖动不再跳偏、松手稳稳吸附，普通点击照旧灵敏。
+- **更省电、更干净**：鼠标划过卡片时的倾斜更顺滑省电；没有新用量时启动后不再重复重写账本文件；清理过时注释并补齐账本测试。
+- **版本兼容**：支持 DSH `>=0.3.0-rc.2 <0.5.0`。
 
 完整记录见 [CHANGELOG.md](https://github.com/xiaobaga281/dsh-spend-ledger/blob/main/CHANGELOG.md)。
 
@@ -60,7 +60,7 @@
 npm i dsh-spend-ledger
 ```
 
-装好后由 Plugin Manager 加入当前 profile 的 bundle 列表，或直接选包目录 / 发布包安装。宿主代码改动需重启应用，客户端代码随页面重新加载。
+装最新版也可直接从 [GitHub Releases](https://github.com/xiaobaga281/dsh-spend-ledger/releases/latest) 下载 `.tgz` 发布包。装好后由 Plugin Manager 加入当前 profile 的 bundle 列表，或直接选包目录 / 发布包安装。宿主代码改动需重启应用，客户端代码随页面重新加载。
 
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
@@ -77,13 +77,13 @@ npm i dsh-spend-ledger
 - **两条计数规则**：相同消息 ID 的重复调用只记一次；缺失 ID 时，仅在能用会话继承关系或调用位置确认同一调用时去重。缓存读不算输入（「全部用量」= 输入 + 缓存读取 + 缓存写入 + 输出）。
 - **已删除会话仍计入**：新账本用匿名回执标识去重，保留已记录的模型用量，不保存消息正文。旧版日汇总缺少逐次标识，按原值保留；缺少记录的历史重叠无法精确回算。这是宿主上报用量，不是供应商账单。
 - **充值**：插件不自己下单、不碰二维码，只提供最低余额提醒与打开官方充值页的入口；下单与支付都在官方页面完成。
-- **兼容与降级**：使用宿主正式槽位 `sidebar.footer.action`、`settings.section`、`settings.section.icon` 和 `plugins.row.config`，不改写宿主 DOM；账号服务缺席时仅隐藏余额与价目浮窗，峰谷与用量页不受影响；读取失败显示「前往开放平台查看」，不把失败当 0 余额。
+- **兼容与降级**：兼容 DSH `>=0.3.0-rc.2 <0.5.0`，使用宿主正式槽位 `sidebar.footer.action`、`settings.section`、`settings.section.icon` 和 `plugins.row.config`，不改写宿主 DOM；账号服务缺席时仅隐藏余额与价目浮窗，峰谷与用量页不受影响；读取失败显示「前往开放平台查看」，不把失败当 0 余额。
 - **接口**：`GET /token-spend/summary`（`?refresh=1` 跳过 30 秒缓存），返回 `totals` / `days` / `sessions` / `models` / `today` / `budget` / `cacheHitRate` / `retainedDeleted` / `legacyHistory` / `retentionPersisted`。
 
 ## 开发
 
 ```bash
-npm test   # 峰谷、价格与金额、折叠缓存、日预算、历史回执
+npm test   # 峰谷、价格与金额、折叠缓存、日预算、历史回执、账本读写
 ```
 
 回归测试不随包发布。

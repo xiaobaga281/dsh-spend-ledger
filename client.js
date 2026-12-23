@@ -575,8 +575,8 @@ body:not([data-ds-dark-theme]) .ts-page {
   background: var(--ts-pill-bg-hover);
   border-color: var(--ts-pill-active-border);
 }
-/* 按下时的轻微内缩只在「没有在拖拽」时生效：拖拽期间形变由 .ts-jelly 接管，
-   否则 :active 的 scale(0.94) 特异性更高，会把果冻形变整个盖掉。 */
+/* CSS 按下内缩只作兜底（动效关闭或减少动态效果时）；动效开启时 pointerdown
+   即加 .ts-jelly，按压内缩与拖拽回弹统一交给 JS 弹簧，避免两套 transform 切换跳变。 */
 .ts-circle-btn:not(.ts-jelly):active:not(:disabled) { transform: scale(0.94); }
 .ts-circle-btn:disabled { opacity: 0.4; cursor: default; }
 .ts-circle-btn svg { width: 15px; height: 15px; display: block; }
@@ -620,20 +620,18 @@ body:not([data-ds-dark-theme]) .ts-page {
 }
 
 /*
- * 拖拽时的果冻形变。
+ * 果冻按钮形变。
  *
- * 形变矩阵是「沿被拉方向拉伸 + 垂直方向压缩」，并且两者互为倒数
- * （s⊥ = 1/s∥）——这是二维软体保持面积不变的条件，看起来才像有体积的胶体，
- * 而不是随便缩放。方向任意，所以用 rotate(θ) scale(s∥,s⊥) rotate(-θ)：
- * 先转到拉伸轴、缩放、再转回来，内容本身不歪。
- *
- * 位移与形变都走 transform，不触发布局；松手后的回弹由 JS 的阻尼弹簧逐帧
- * 驱动（见 useJellyDrag），不用 CSS keyframes，这样能真正做欠阻尼振荡。
+ * 矩阵沿拉伸轴缩放 u·s、垂直轴缩放 u/s：s 是面积守恒的拉伸倍率（拉长纵向、
+ * 压扁横向），u 是均匀缩放（按压内缩 0.94），合成后旋转到任意方向 θ。
+ * 位移与形变全走 transform，不触发布局；逐帧矩阵由 useJellyDrag 的解析弹簧
+ * 驱动。ts-jelly 类与 data-jelly 属性双标记防止 React 重写 className 时丢掉
+ * 过渡屏蔽。
  */
 .ts-circle-btn { transform-origin: 50% 50%; will-change: transform; touch-action: none; user-select: none; -webkit-user-select: none; }
-.ts-circle-btn.ts-jelly { transition: none; }
+.ts-circle-btn.ts-jelly, .ts-circle-btn[data-jelly] { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .ts-circle-btn.ts-jelly { transform: none !important; }
+  .ts-circle-btn.ts-jelly, .ts-circle-btn[data-jelly] { transform: none !important; }
 }
 
 
@@ -682,7 +680,7 @@ body:not([data-ds-dark-theme]) .ts-page {
      Restoring the button itself must never reanimate from transparent. */
   transition: transform 120ms ease;
 }
-.ts-tool-anchor > .ts-circle-btn.ts-jelly { transition: none; }
+.ts-tool-anchor > .ts-circle-btn.ts-jelly, .ts-tool-anchor > .ts-circle-btn[data-jelly] { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .ts-tool-anchor, .ts-tool-anchor > .ts-circle-btn { transition: none; }
 }
@@ -3277,45 +3275,57 @@ body:not([data-ds-dark-theme]) .tstip {
     const TOP_UP_FALLBACK_URL = 'https://platform.deepseek.com/top_up';
 
     /**
-     * 拖拽变形的果冻按钮。
+     * 果冻按钮：按压内缩、拖拽拉伸与松手回弹全程由同一组弹簧驱动。
      *
-     * 物理模型：把按钮当成一块各向同性、面积不可压缩的软胶。被拉向某方向时，
-     * 沿该轴伸长 s、垂直轴缩短 1/s —— 面积守恒，看起来是「被拽开」而不是
-     * 「被放大」。方向任意，用 rotate(θ)·scale(s,1/s)·rotate(−θ) 表达，落到
-     * 元素上先合成成一个 2D matrix，每帧只写一次 transform。
+     * 物理模型：软胶有两个独立自由度——均匀缩放 u 与轴向拉伸倍率 s。沿拉伸轴
+     * 方向缩放 u·s、垂直方向缩放 u/s，由 rotate(θ)·scale(u·s, u/s)·rotate(−θ)
+     * 合成矩阵。按下未拖动时只有 u 缩到 0.94（正圆内缩，不变椭圆）；拖开时 u
+     * 回到 1、s 拉长（面积守恒，像被拽开而不是被放大）；松手后 u、s 各自向 1
+     * 做欠阻尼回弹，s 过冲到 1 以下时沿原拉伸轴压扁恢复，不再翻转方向。
      *
-     * 手感分两段，但共用同一份状态（位置 / 伸长 / 速度），所以段与段之间没有
-     * 断点：
-     *  - 按住拖动：渲染值由一条跟手弹簧追指针，rAF 每帧最多写一次样式；鼠标
-     *    上报频率再高也不会一帧写多次，指针的小抖动被弹簧滤掉，跟手不拖泥带水；
-     *  - 松手：无缝换成欠阻尼回弹弹簧（k=180, ζ=0.45）回到 0 / 1，拖动阶段
-     *    攒下的位置与速度原样带进去，回弹的过冲仍然来自手势本身。
-     *
-     * 两条弹簧都用解析解推进，任意刷新率（60/120/144Hz）与掉帧后的步长都
-     * 稳定；状态只写在元素 style 上，不进 React state。
-     *
-     * 参数：maxPull 是位移上限（像素），stretch 是最大伸长比例。
+     * 连贯性约束：
+     *  - 全程只读写这一份状态（x/y/u/s 与各自速度），按下、拖动、回弹、回弹中
+     *    再次抓起都不重置位置与速度，切换处严格连续；
+     *  - 位移走橡皮筋曲线（小位移近 1:1 跟手，远位移渐近软上限），不用硬截断；
+     *  - 跨拖拽阈值时用「目标偏置」让首帧目标恰等于当前位置，无起步猛蹿；
+     *  - JS 接管期间内联 transition 不含 transform，并监听 class 被外部框架重写，
+     *    防止 CSS transition 追上逐帧 transform 把回弹拖成慢爬。
      */
     function useJellyDrag(options) {
       const ref = React.useRef(null);
       const dragRef = React.useRef(null);
       const frameRef = React.useRef(0);
-      const lastFrameRef = React.useRef(0);
-      // 当前渲染状态（位置 / 伸长 / 速度 / 拉伸轴），只在这一个对象里演化。
-      const stateRef = React.useRef({ x: 0, y: 0, s: 1, vx: 0, vy: 0, vs: 0, ux: 1, uy: 0 });
-      const maxPull = options?.maxPull ?? 10;
-      const stretch = options?.stretch ?? 0.22;
-      // 关闭时不挂任何监听器：不做形变，也不吞 click。
+      const lastFrameRef = React.useRef(null);
+      const holdingRef = React.useRef(false);
+      // u = 均匀缩放，s = 拉伸倍率，angle = 拉伸轴角度（与位置解耦，不随过冲翻转）。
+      const stateRef = React.useRef({
+        x: 0, y: 0, u: 1, s: 1, vx: 0, vy: 0, vu: 0, vs: 0, angle: 0,
+      });
+      const maxPull = options?.maxPull ?? 22;
+      const stretch = options?.stretch ?? 0.24;
+      // 关闭时不挂任何监听器：退回普通 CSS 按压与点击，也不吞 click。
       const enabled = options?.enabled !== false;
 
-      const FOLLOW_STIFFNESS = 1100;
-      const FOLLOW_ZETA = 0.9;
-      const RELEASE_STIFFNESS = 180;
-      const RELEASE_ZETA = 0.45;
+      const PRESS_SCALE = 0.94;
+      const DEADZONE = 4;
+      // 跟手弹簧：位置紧贴指尖、滤掉采样台阶；拉伸与均匀缩放稍柔一点，有肉感。
+      const FOLLOW_STIFFNESS = 2200;
+      const FOLLOW_ZETA = 0.88;
+      const SCALE_FOLLOW_STIFFNESS = 1800;
+      const SCALE_FOLLOW_ZETA = 0.78;
+      const STRETCH_FOLLOW_STIFFNESS = 1700;
+      const STRETCH_FOLLOW_ZETA = 0.82;
+      // 回弹弹簧：一次清晰过冲（约 16%）后迅速收住，不来回晃好几次。
+      const RELEASE_STIFFNESS = 340;
+      const RELEASE_ZETA = 0.5;
+      const SCALE_RELEASE_STIFFNESS = 420;
+      const SCALE_RELEASE_ZETA = 0.46;
+      const STRETCH_RELEASE_STIFFNESS = 380;
+      const STRETCH_RELEASE_ZETA = 0.44;
 
       /**
-       * 阻尼弹簧的解析解（ζ<1）：给定当前值、速度、目标与时间步长，直接算出
-       * 下一步。比逐帧欧拉积分更稳，帧间隔抖动时轨迹也一致。
+       * 欠阻尼弹簧（ζ<1）解析解：给定当前值、速度、目标与步长直接推进，
+       * 任意刷新率与掉帧步长下轨迹一致、不发散。
        */
       const advance = (u, v, target, stiffness, zeta, dt) => {
         const w = Math.sqrt(stiffness);
@@ -3331,19 +3341,28 @@ body:not([data-ds-dark-theme]) .tstip {
         ];
       };
 
-      /** 把状态合成为沿拉伸轴的面积守恒矩阵并写入 style（不读布局）。 */
+      /** 橡皮筋位移：free 以内 1:1 跟手，超出后平滑减速、渐近 maxPull，C1 连续不撞墙。 */
+      const rubberPull = (distance) => {
+        const free = Math.min(8, maxPull * 0.4);
+        if (distance <= free) return distance;
+        const span = maxPull - free;
+        return free + span * (1 - Math.exp(-(distance - free) / span));
+      };
+
+      /** 拉伸饱和度曲线：起步拉伸明显、接近上限趋缓，上限为 stretch。 */
+      const stretchAt = (distance) => stretch * (1 - Math.exp(-distance / 18));
+
+      /** 把状态合成为 2D 矩阵写入 style（不读布局，每帧只写一次）。 */
       const paint = (element, st) => {
-        const dist = Math.hypot(st.x, st.y);
-        if (dist > 0.5) {
-          st.ux = st.x / dist;
-          st.uy = st.y / dist;
-        }
-        const inv = 1 / st.s;
-        const c = st.ux;
-        const sn = st.uy;
-        const a = st.s * c * c + inv * sn * sn;
-        const b = (st.s - inv) * c * sn;
-        const d = st.s * sn * sn + inv * c * c;
+        const u = Math.min(1.08, Math.max(0.88, st.u));
+        const s = Math.min(1.32, Math.max(0.8, st.s));
+        const longScale = u * s;
+        const shortScale = u / s;
+        const c = Math.cos(st.angle);
+        const sn = Math.sin(st.angle);
+        const a = longScale * c * c + shortScale * sn * sn;
+        const b = (longScale - shortScale) * c * sn;
+        const d = longScale * sn * sn + shortScale * c * c;
         element.style.transform = `matrix(${a.toFixed(4)}, ${b.toFixed(4)}, ${b.toFixed(4)}, ${d.toFixed(4)}, ${st.x.toFixed(2)}, ${st.y.toFixed(2)})`;
       };
 
@@ -3352,23 +3371,33 @@ body:not([data-ds-dark-theme]) .tstip {
           window.cancelAnimationFrame(frameRef.current);
           frameRef.current = 0;
         }
+        lastFrameRef.current = null;
       };
 
       const resetState = () => {
         const st = stateRef.current;
-        st.x = 0;
-        st.y = 0;
-        st.s = 1;
-        st.vx = 0;
-        st.vy = 0;
-        st.vs = 0;
-        st.ux = 1;
-        st.uy = 0;
+        st.x = 0; st.y = 0; st.u = 1; st.s = 1;
+        st.vx = 0; st.vy = 0; st.vu = 0; st.vs = 0;
+        st.angle = 0;
       };
 
-      const clearVisual = (element) => {
+      /** 开始接管视觉：内联禁掉 transform 过渡，同时打 class 与属性双标记。 */
+      const acquireVisual = (element) => {
+        holdingRef.current = true;
+        if (!element.classList.contains('ts-jelly')) element.classList.add('ts-jelly');
+        if (!element.hasAttribute('data-jelly')) element.setAttribute('data-jelly', '');
+        element.style.transition = 'background 140ms ease, border-color 140ms ease';
+      };
+
+      /** 交还视觉：先归零再清内联 transform，最后恢复 CSS transition，任何顺序都不触发过渡跳变。 */
+      const releaseVisual = (element) => {
+        holdingRef.current = false;
+        resetState();
+        element.style.transform = 'matrix(1, 0, 0, 1, 0, 0)';
         element.style.removeProperty('transform');
+        element.style.removeProperty('transition');
         element.classList.remove('ts-jelly');
+        element.removeAttribute('data-jelly');
       };
 
       const tick = (now) => {
@@ -3377,40 +3406,55 @@ body:not([data-ds-dark-theme]) .tstip {
         if (element === null) return;
         const st = stateRef.current;
         const drag = dragRef.current;
-        const dragging = drag !== null && drag.moved;
-        let elapsed = (now - lastFrameRef.current) / 1000;
+        // 首帧给一个标准步长，避免 rAF 时间戳早于启动时刻导致第一帧静止空跑。
+        let elapsed = lastFrameRef.current === null ? 1 / 120 : (now - lastFrameRef.current) / 1000;
         lastFrameRef.current = now;
         // 标签页切回来时 elapsed 可能很大：夹住，避免一帧跳飞。
         if (elapsed > 0.05) elapsed = 0.05;
         if (!(elapsed > 0)) elapsed = 0;
-        if (elapsed > 0) {
-          const stiffness = dragging ? FOLLOW_STIFFNESS : RELEASE_STIFFNESS;
-          const zeta = dragging ? FOLLOW_ZETA : RELEASE_ZETA;
-          const tx = dragging ? drag.tx : 0;
-          const ty = dragging ? drag.ty : 0;
-          const ts = dragging ? drag.ts : 1;
-          [st.x, st.vx] = advance(st.x, st.vx, tx, stiffness, zeta, elapsed);
-          [st.y, st.vy] = advance(st.y, st.vy, ty, stiffness, zeta, elapsed);
-          [st.s, st.vs] = advance(st.s, st.vs, ts, stiffness, zeta, elapsed);
-        }
-        paint(element, st);
-        if (dragging) {
-          const atTarget = Math.abs(st.x - drag.tx) < 0.05 && Math.abs(st.y - drag.ty) < 0.05
-            && Math.abs(st.s - drag.ts) < 0.002
-            && Math.abs(st.vx) < 3 && Math.abs(st.vy) < 3 && Math.abs(st.vs) < 0.05;
-          // 追平指针后停掉循环，等下一次 pointermove 再唤醒；按住不动时不空转。
+
+        if (drag !== null) {
+          if (drag.moved) {
+            // 拉伸轴平滑转向拖拽方向（处理 ±π 环绕），松手后保持该轴做回弹。
+            const diff = Math.atan2(Math.sin(drag.angle - st.angle), Math.cos(drag.angle - st.angle));
+            st.angle += diff * (1 - Math.exp(-elapsed * 48));
+          }
+          if (elapsed > 0) {
+            const tx = drag.moved ? drag.tx : 0;
+            const ty = drag.moved ? drag.ty : 0;
+            const tu = drag.moved ? 1 : PRESS_SCALE;
+            const ts = drag.moved ? drag.ts : 1;
+            [st.x, st.vx] = advance(st.x, st.vx, tx, FOLLOW_STIFFNESS, FOLLOW_ZETA, elapsed);
+            [st.y, st.vy] = advance(st.y, st.vy, ty, FOLLOW_STIFFNESS, FOLLOW_ZETA, elapsed);
+            [st.u, st.vu] = advance(st.u, st.vu, tu, SCALE_FOLLOW_STIFFNESS, SCALE_FOLLOW_ZETA, elapsed);
+            [st.s, st.vs] = advance(st.s, st.vs, ts, STRETCH_FOLLOW_STIFFNESS, STRETCH_FOLLOW_ZETA, elapsed);
+          }
+          paint(element, st);
+          const tx = drag.moved ? drag.tx : 0;
+          const ty = drag.moved ? drag.ty : 0;
+          const tu = drag.moved ? 1 : PRESS_SCALE;
+          const ts = drag.moved ? drag.ts : 1;
+          const atTarget = Math.abs(st.x - tx) < 0.04 && Math.abs(st.y - ty) < 0.04
+            && Math.abs(st.u - tu) < 0.001 && Math.abs(st.s - ts) < 0.0015
+            && Math.abs(st.vx) < 2 && Math.abs(st.vy) < 2 && Math.abs(st.vu) < 0.04 && Math.abs(st.vs) < 0.04;
+          // 追平后停循环，按住不动时不空转；下一次 pointermove / pointerup 再唤醒。
           if (!atTarget) frameRef.current = window.requestAnimationFrame(tick);
           return;
         }
-        // 阈值按「肉眼已经看不出」定：0.05px 位移、0.3% 形变。
-        const settled = Math.abs(st.x) < 0.05 && Math.abs(st.y) < 0.05
-          && Math.abs(st.s - 1) < 0.003
-          && Math.abs(st.vx) < 3 && Math.abs(st.vy) < 3 && Math.abs(st.vs) < 0.05;
+
+        if (elapsed > 0) {
+          [st.x, st.vx] = advance(st.x, st.vx, 0, RELEASE_STIFFNESS, RELEASE_ZETA, elapsed);
+          [st.y, st.vy] = advance(st.y, st.vy, 0, RELEASE_STIFFNESS, RELEASE_ZETA, elapsed);
+          [st.u, st.vu] = advance(st.u, st.vu, 1, SCALE_RELEASE_STIFFNESS, SCALE_RELEASE_ZETA, elapsed);
+          [st.s, st.vs] = advance(st.s, st.vs, 1, STRETCH_RELEASE_STIFFNESS, STRETCH_RELEASE_ZETA, elapsed);
+        }
+        paint(element, st);
+        // 收敛阈值定在亚像素（<0.12px）、0.25% 形变以内，肉眼不可见即交还样式，不留长尾空转。
+        const settled = Math.abs(st.x) < 0.12 && Math.abs(st.y) < 0.12
+          && Math.abs(st.u - 1) < 0.0025 && Math.abs(st.s - 1) < 0.0025
+          && Math.abs(st.vx) < 3 && Math.abs(st.vy) < 3 && Math.abs(st.vu) < 0.06 && Math.abs(st.vs) < 0.06;
         if (settled) {
-          // 收尾一定要清干净：留下 rotate/scale 残值会让按钮停在亚像素偏移上，
-          // 下一次拖拽的起点也跟着歪。
-          resetState();
-          clearVisual(element);
+          releaseVisual(element);
           return;
         }
         frameRef.current = window.requestAnimationFrame(tick);
@@ -3418,44 +3462,74 @@ body:not([data-ds-dark-theme]) .tstip {
 
       const ensureLoop = () => {
         if (frameRef.current !== 0) return;
-        lastFrameRef.current = window.performance.now();
+        lastFrameRef.current = null;
         frameRef.current = window.requestAnimationFrame(tick);
       };
 
       React.useEffect(() => {
         const element = ref.current;
         if (element === null) return undefined;
-        // 用户在设置里关掉了拖拽动效：不挂监听器，按钮退回普通点击行为。
+        // 用户在设置里关掉拖拽动效时不挂监听器，按钮退回普通 CSS 点击行为。
         if (!enabled) return undefined;
-        // 尊重「减少动态效果」：直接不参与拖拽形变。
         const reduceMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+
+        // React 重渲染若重写 className 会抹掉手动加的 ts-jelly；内联 transition
+        // 已保证 transform 不过渡，这里再把标记补回去，防 :active 规则复活。
+        const classObserver = new MutationObserver(() => {
+          if (holdingRef.current && !element.classList.contains('ts-jelly')) {
+            element.classList.add('ts-jelly');
+          }
+        });
+        classObserver.observe(element, { attributes: true, attributeFilter: ['class'] });
+
+        const recordSample = (drag, event) => {
+          const t = Number.isFinite(event.timeStamp) ? event.timeStamp : window.performance.now();
+          drag.trail.push({ x: event.clientX, y: event.clientY, t });
+          while (drag.trail.length > 2 && t - drag.trail[0].t > 80) drag.trail.shift();
+        };
+
+        /** 跨过阈值瞬间把目标偏置对齐到当前弹簧值，保证目标本身也连续无跳变。 */
+        const calibrateTargets = (drag, rawX, rawY, rawDist) => {
+          const dirX = rawDist > 0 ? rawX / rawDist : Math.cos(drag.angle);
+          const dirY = rawDist > 0 ? rawY / rawDist : Math.sin(drag.angle);
+          const excess = Math.max(0, rawDist - DEADZONE);
+          const st = stateRef.current;
+          drag.biasX = st.x - dirX * rubberPull(excess);
+          drag.biasY = st.y - dirY * rubberPull(excess);
+          drag.sBias = st.s - 1 - stretchAt(excess);
+          drag.angle = rawDist > 0.5 ? Math.atan2(rawY, rawX) : st.angle;
+        };
 
         const onPointerDown = (event) => {
           if (event.button !== 0) return;
-          if (reduceMotion()) return;
-          // 上一次回弹还没收完又被按住：先停掉并归位，新手势从静止开始，
-          // 免得残留的位移把这次拖拽的起点带歪。
-          stopLoop();
-          resetState();
-          clearVisual(element);
+          if (reduceMotion() || element.disabled || element.hasAttribute('disabled')) return;
+          if (dragRef.current !== null) return;
+          const st = stateRef.current;
+          // 回弹途中再次按下：保留当前位置、形变与速度，直接把弹簧目标接住到当前姿态。
+          acquireVisual(element);
           dragRef.current = {
             id: event.pointerId,
             startX: event.clientX,
             startY: event.clientY,
             moved: false,
-            tx: 0,
-            ty: 0,
-            ts: 1,
+            tx: st.x,
+            ty: st.y,
+            ts: st.s,
+            biasX: st.x,
+            biasY: st.y,
+            sBias: 0,
+            angle: st.angle,
+            trail: [{ x: event.clientX, y: event.clientY, t: event.timeStamp }],
           };
-          element.setPointerCapture?.(event.pointerId);
+          try { element.setPointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
+          ensureLoop();
         };
 
         /*
-         * 拖拽结束后浏览器仍会补发一次 click。不拦掉的话，「拖一下设置按钮」
-         * 会顺手把浮层打开——用户明明只是想拽它。
-         *
-         * 用捕获阶段拦：click 在 pointerup 之后同步派发，此时 dragRef 已被清空，
-         * 所以另外记一个「刚拖过」的标记，命中就吞掉这一次 click。
+         * 拖拽结束后浏览器仍会补发一次 click。用捕获阶段吞掉这一次，避免「拖一下
+         * 设置按钮顺手把浮层打开」。少数平台拖到按钮外松手不派发 click，因此
+         * 兜底 60ms 后自动失效——足够覆盖紧随 pointerup 的那次 click，又不会
+         * 吞掉用户随后主动发起的下一次点击。
          */
         let swallowClick = false;
         let swallowTimer = 0;
@@ -3470,26 +3544,28 @@ body:not([data-ds-dark-theme]) .tstip {
         const onPointerMove = (event) => {
           const drag = dragRef.current;
           if (drag === null || drag.id !== event.pointerId) return;
-          let dx = event.clientX - drag.startX;
-          let dy = event.clientY - drag.startY;
-          const distance = Math.hypot(dx, dy);
-          if (!drag.moved && distance < 4) return;
+          const rawX = event.clientX - drag.startX;
+          const rawY = event.clientY - drag.startY;
+          const rawDist = Math.hypot(rawX, rawY);
+          recordSample(drag, event);
+          if (!drag.moved && rawDist < DEADZONE) return;
           if (!drag.moved) {
             drag.moved = true;
-            element.classList.add('ts-jelly');
+            calibrateTargets(drag, rawX, rawY, rawDist);
           }
-          // 位移封顶：超过上限后只保留方向，不再继续跑远。
-          if (distance > maxPull) {
-            const k = maxPull / distance;
-            dx *= k;
-            dy *= k;
-          }
-          // 伸长量按位移比例给，上限 stretch；面积守恒由 paint 的矩阵保证。
-          const ratio = Math.min(1, Math.hypot(dx, dy) / maxPull);
-          drag.tx = dx;
-          drag.ty = dy;
-          drag.ts = 1 + stretch * ratio;
-          // 只更新目标，不直接写样式：由 rAF 每帧统一追一次。
+          const excess = Math.max(0, rawDist - DEADZONE);
+          const dirX = rawDist > 0 ? rawX / rawDist : Math.cos(drag.angle);
+          const dirY = rawDist > 0 ? rawY / rawDist : Math.sin(drag.angle);
+          drag.tx = drag.biasX + dirX * rubberPull(excess);
+          drag.ty = drag.biasY + dirY * rubberPull(excess);
+          drag.angle = Math.atan2(rawY, rawX);
+          // 拖拽目标用不含甩动微量的基础拉伸；甩动速度增量只在拖动中轻微叠加。
+          const recent = drag.trail.length >= 2
+            ? Math.hypot(drag.trail.at(-1).x - drag.trail[0].x, drag.trail.at(-1).y - drag.trail[0].y)
+              / Math.max(8, drag.trail.at(-1).t - drag.trail[0].t) * 1000
+            : 0;
+          const velBoost = Math.min(0.03, recent / 1400 * 0.03);
+          drag.ts = Math.min(1.3, Math.max(0.85, drag.sBias + 1 + stretchAt(excess) + velBoost));
           ensureLoop();
         };
 
@@ -3498,42 +3574,62 @@ body:not([data-ds-dark-theme]) .tstip {
           if (drag === null || drag.id !== event.pointerId) return;
           dragRef.current = null;
           try { element.releasePointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
-          if (!drag.moved) {
-            clearVisual(element);
-            return;
+          if (drag.moved) {
+            if (!cancelled) {
+              // 甩动惯量：取最近 80ms 指针平均速度，克制地注入松手初速度；
+              // 停稳再松手时速度近零，不会多冲。
+              if (drag.trail.length >= 2) {
+                const first = drag.trail[0];
+                const last = drag.trail.at(-1);
+                const spanMs = last.t - first.t;
+                if (spanMs >= 8) {
+                  let pvx = ((last.x - first.x) / spanMs) * 1000 * 0.14;
+                  let pvy = ((last.y - first.y) / spanMs) * 1000 * 0.14;
+                  const speed = Math.hypot(pvx, pvy);
+                  if (speed > 130) { pvx = (pvx / speed) * 130; pvy = (pvy / speed) * 130; }
+                  const st = stateRef.current;
+                  st.vx = Math.max(-650, Math.min(650, st.vx + pvx));
+                  st.vy = Math.max(-650, Math.min(650, st.vy + pvy));
+                }
+              }
+              swallowClick = true;
+              window.clearTimeout(swallowTimer);
+              swallowTimer = window.setTimeout(() => { swallowClick = false; }, 60);
+            }
           }
-          if (!cancelled) {
-            // 这次是拖拽，不是点击：让紧随其后的 click 不生效。
-            swallowClick = true;
-            // 有些平台拖拽后不派发 click（例如指针被释放到窗口外）。标记必须在
-            // 一小段时间后自动失效，否则下一次真正的点击会被白白吞掉。
-            window.clearTimeout(swallowTimer);
-            swallowTimer = window.setTimeout(() => { swallowClick = false; }, 400);
-          }
-          // 不回读指针、不重置状态：下一帧起同一份状态改用回弹弹簧，位置与
-          // 速度完全连续，所以松手处看不出断点。
+          // 未拖动也只是松掉按压内缩，由同一组弹簧弹回 u=1，不直接清样式跳变。
           ensureLoop();
         };
 
         const onPointerUp = (event) => finishDrag(event, false);
         const onPointerCancel = (event) => finishDrag(event, true);
+        // 窗口失焦兜底：防止指针在窗外松开导致按钮一直停在拉伸姿态。
+        const onWindowBlur = () => {
+          const drag = dragRef.current;
+          if (drag === null) return;
+          dragRef.current = null;
+          try { element.releasePointerCapture?.(drag.id); } catch { /* 忽略 */ }
+          ensureLoop();
+        };
 
         element.addEventListener('pointerdown', onPointerDown);
         element.addEventListener('pointermove', onPointerMove);
         element.addEventListener('pointerup', onPointerUp);
         element.addEventListener('pointercancel', onPointerCancel);
         element.addEventListener('click', onClickCapture, true);
+        window.addEventListener('blur', onWindowBlur);
         return () => {
           stopLoop();
           window.clearTimeout(swallowTimer);
-          // 卸载或关闭动效时把元素恢复原样，不让半截形变留在按钮上。
-          resetState();
-          clearVisual(element);
+          classObserver.disconnect();
+          dragRef.current = null;
+          releaseVisual(element);
           element.removeEventListener('pointerdown', onPointerDown);
           element.removeEventListener('pointermove', onPointerMove);
           element.removeEventListener('pointerup', onPointerUp);
           element.removeEventListener('pointercancel', onPointerCancel);
           element.removeEventListener('click', onClickCapture, true);
+          window.removeEventListener('blur', onWindowBlur);
         };
       }, [maxPull, stretch, enabled]);
 
@@ -3627,13 +3723,23 @@ body:not([data-ds-dark-theme]) .tstip {
           card.classList.remove('ts-card-pressed');
         };
 
+        // 指针位置按屏幕刷新率合并采样：高回报率鼠标一帧内可能派发几十次 pointermove，
+        // 只在 rAF 里处理最新一次，保证每帧最多读一次矩形、写一次样式。
+        let moveFrame = 0;
+        let pendingPoint = null;
+
         const tick = (now) => {
           frame = 0;
-          let elapsed = (now - last) / 1000;
+          const elapsed = (now - last) / 1000;
+          // rAF 首帧时间戳可能略早于排帧时的 performance.now()：不倒拨时钟，等下一帧。
+          if (elapsed <= 0) {
+            if (returning.size > 0) frame = window.requestAnimationFrame(tick);
+            return;
+          }
           last = now;
-          if (elapsed > 0.05) elapsed = 0.05;
+          const dtFrame = Math.min(0.05, elapsed);
           for (const [card, anim] of returning) {
-            let remaining = elapsed;
+            let remaining = dtFrame;
             while (remaining > 0) {
               const dt = Math.min(STEP, remaining);
               remaining -= dt;
@@ -3673,8 +3779,10 @@ body:not([data-ds-dark-theme]) .tstip {
           ensureTicking();
         };
 
-        const onPointerMove = (event) => {
-          const card = event.target?.closest?.('.ts-card') ?? null;
+        const applyPoint = (clientX, clientY, target) => {
+          const card = activeCard !== null && activeCard.isConnected && activeCard.contains(target)
+            ? activeCard
+            : target?.closest?.('.ts-card') ?? null;
           if (card === null) {
             release(activeCard);
             return;
@@ -3691,8 +3799,8 @@ body:not([data-ds-dark-theme]) .tstip {
           }
           const cx = box.width / 2;
           const cy = box.height / 2;
-          const nx = (event.clientX - box.left - cx) / cx;
-          const ny = (event.clientY - box.top - cy) / cy;
+          const nx = (clientX - box.left - cx) / cx;
+          const ny = (clientY - box.top - cy) / cy;
           // 归一化半径：角落处为 1，中心为 0。
           const radius = Math.min(1, Math.hypot(nx, ny) / Math.SQRT2);
           const raw = radius <= DEADZONE ? 0 : (radius - DEADZONE) / (1 - DEADZONE);
@@ -3718,7 +3826,29 @@ body:not([data-ds-dark-theme]) .tstip {
           paint(card, active, strength);
         };
 
+        const flushMove = () => {
+          moveFrame = 0;
+          const point = pendingPoint;
+          pendingPoint = null;
+          if (point === null) return;
+          applyPoint(point.x, point.y, point.target);
+        };
+
+        const cancelPendingMove = () => {
+          pendingPoint = null;
+          if (moveFrame !== 0) {
+            window.cancelAnimationFrame(moveFrame);
+            moveFrame = 0;
+          }
+        };
+
+        const onPointerMove = (event) => {
+          pendingPoint = { x: event.clientX, y: event.clientY, target: event.target };
+          if (moveFrame === 0) moveFrame = window.requestAnimationFrame(flushMove);
+        };
+
         const onPointerLeave = () => {
+          cancelPendingMove();
           release(activeCard);
         };
 
@@ -3727,6 +3857,7 @@ body:not([data-ds-dark-theme]) .tstip {
         return () => {
           if (frame !== 0) window.cancelAnimationFrame(frame);
           frame = 0;
+          cancelPendingMove();
           if (activeCard !== null) clear(activeCard);
           for (const card of returning.keys()) clear(card);
           returning.clear();
@@ -3777,6 +3908,11 @@ body:not([data-ds-dark-theme]) .tstip {
       const dragVxRef = React.useRef(0);
       // 是否已经完成首次定位（首帧直接落位，不做滑入动画）。
       const placedRef = React.useRef(false);
+      // 瞬时落位后恢复 CSS 过渡的 rAF、拖拽位置合并写入的 rAF。
+      const placeRafRef = React.useRef(0);
+      const dragFrameRef = React.useRef(0);
+      // 本次指针序列已构成拖拽：吞掉紧随的一次原生 click，避免拖完又触发按钮点击切换。
+      const suppressClickRef = React.useRef(false);
       /*
        * 最新 props 的镜像：事件监听只挂一次，从 ref 里读当前值。
        */
@@ -3808,19 +3944,31 @@ body:not([data-ds-dark-theme]) .tstip {
          * 两者同一基准，直接取用即可。多减一个 border/padding 会让它整体左移。
          */
         const offsetX = button.offsetLeft;
+        if (animate) {
+          // 点击滑行前先交还 CSS 过渡能力。
+          if (placeRafRef.current !== 0) {
+            window.cancelAnimationFrame(placeRafRef.current);
+            placeRafRef.current = 0;
+          }
+          indicator.style.transition = '';
+        } else {
+          /*
+           * 瞬时落位（首次挂载、尺寸变化跟随）：关掉过渡再写变量即可在同一轮样式计算里
+           * 直接落位，不需要读 offsetWidth 强制同步重排（侧栏开合动画逐帧改宽度时尤其重要）。
+           * 连续变化期间每次回调都顺延恢复，稳定一帧后再把过渡交还给 .ts-seg-glide。
+           */
+          indicator.style.transition = 'none';
+          if (placeRafRef.current !== 0) window.cancelAnimationFrame(placeRafRef.current);
+          placeRafRef.current = window.requestAnimationFrame(() => {
+            placeRafRef.current = 0;
+            indicator.style.transition = '';
+          });
+        }
         indicator.style.setProperty('--ts-seg-x', `${offsetX.toFixed(2)}px`);
         indicator.style.setProperty('--ts-seg-w', `${box.width.toFixed(2)}px`);
         // 同步给 settle 的起点，避免下一次拖拽从旧位置起跳。
         dragXRef.current = offsetX;
         dragWRef.current = box.width;
-        if (!animate) {
-          // 首帧不要动画：否则从 0 宽度滑进来，看起来像加载抖动。
-          const previous = indicator.style.transition;
-          indicator.style.transition = 'none';
-          // 强制一次样式计算，让 none 生效后再恢复。
-          void indicator.offsetWidth;
-          indicator.style.transition = previous;
-        }
       }, []);
 
       // 选中项、文字或尺寸变化时重新定位。ResizeObserver 覆盖「面板宽度变了、
@@ -3854,10 +4002,23 @@ body:not([data-ds-dark-theme]) .tstip {
           place(indexOfValue(), false);
         });
         observer.observe(root);
-        return () => observer.disconnect();
+        return () => {
+          observer.disconnect();
+          if (placeRafRef.current !== 0) {
+            window.cancelAnimationFrame(placeRafRef.current);
+            placeRafRef.current = 0;
+          }
+          if (indicatorRef.current !== null) indicatorRef.current.style.transition = '';
+        };
       }, [value, itemsKey, place]);
 
-      React.useEffect(() => () => stopSpring(), []);
+      React.useEffect(() => () => {
+        stopSpring();
+        if (placeRafRef.current !== 0) {
+          window.cancelAnimationFrame(placeRafRef.current);
+          placeRafRef.current = 0;
+        }
+      }, []);
 
       /** 松手：吸附到最近一项，位置、宽度、拉伸量一起弹簧收敛。 */
       const settle = (targetIndex) => {
@@ -3906,10 +4067,15 @@ body:not([data-ds-dark-theme]) .tstip {
         const step = 1 / 240;
 
         const tick = (now) => {
-          let elapsed = (now - last) / 1000;
+          const elapsed = (now - last) / 1000;
+          // 首帧 rAF 时间戳可能早于性能计时起点：不推进也不倒拨时钟，等下一帧。
+          if (elapsed <= 0) {
+            frameRef.current = window.requestAnimationFrame(tick);
+            return;
+          }
           last = now;
-          if (elapsed > 0.05) elapsed = 0.05;
-          let remaining = elapsed;
+          const dtFrame = Math.min(0.05, elapsed);
+          let remaining = dtFrame;
           while (remaining > 0) {
             const dt = Math.min(step, remaining);
             remaining -= dt;
@@ -3963,26 +4129,87 @@ body:not([data-ds-dark-theme]) .tstip {
           return clientX < first.left ? 0 : buttons.length - 1;
         };
 
-        const onPointerDown = (event) => {
-          if (event.button !== 0) return;
-          if (reduceMotion()) return;
-          // 只响应按下在按钮上的手势；点控件空白处不拖。
-          if (event.target?.closest?.('.ts-seg-btn') === null) return;
+        // 所有位置计算统一在 --ts-seg-x 所在的 padding box 坐标系里进行
+        // （left:0 + translate(var(--ts-seg-x))，与 place() 写入的 offsetLeft 同基准）。
+        const measurePaddingBox = () => {
           const rootBox = root.getBoundingClientRect();
           const style = getComputedStyle(root);
           const padLeft = parseFloat(style.paddingLeft) || 0;
           const padRight = parseFloat(style.paddingRight) || 0;
+          const contentWidth = Math.max(0, root.clientWidth - padLeft - padRight);
+          return { paddingBoxLeft: rootBox.left + root.clientLeft, padLeft, contentWidth };
+        };
+
+        const computeDragPoint = (drag) => {
+          const baseWidth = drag.baseWidth;
+          const stretch = 1 + Math.min(0.18, (Math.abs(drag.pointerClientX - drag.startX) / drag.contentWidth) * 0.9);
+          // scaleX 绕中心缩放，指示器视觉中心 = --ts-seg-x + baseWidth/2（与拉伸量无关），
+          // 令视觉中心严格等于指针位置即可；半外扩量 halfGrow 只参与边界夹取，不进位置公式。
+          const halfGrow = (baseWidth * (stretch - 1)) / 2;
+          const pointerX = drag.pointerClientX - drag.paddingBoxLeft;
+          const left = pointerX - baseWidth / 2;
+          // 夹取视觉左/右边缘与按钮原始边界一致（内边距内缩 padLeft），两端留白对称、不贴边框。
+          const minX = drag.padLeft + halfGrow;
+          const maxX = drag.padLeft + drag.contentWidth - baseWidth - halfGrow;
+          const x = Math.max(minX, Math.min(Math.max(minX, maxX), left));
+          return { x, stretch };
+        };
+
+        const writeDragPoint = (drag) => {
+          const { x, stretch } = computeDragPoint(drag);
+          indicator.style.setProperty('--ts-seg-x', `${x.toFixed(2)}px`);
+          indicator.style.setProperty('--ts-seg-scale', stretch.toFixed(4));
+          // 同步给 settle 的起点：不依赖 DOM 读回（父组件重渲染可能替换节点）。
+          dragXRef.current = x;
+          dragScaleRef.current = stretch;
+          dragWRef.current = drag.baseWidth;
+        };
+
+        const scheduleDragPaint = () => {
+          if (dragFrameRef.current !== 0) return;
+          dragFrameRef.current = window.requestAnimationFrame(() => {
+            dragFrameRef.current = 0;
+            const drag = dragRef.current;
+            if (drag === null || !drag.moved) return;
+            writeDragPoint(drag);
+          });
+        };
+
+        const cancelDragFrame = () => {
+          if (dragFrameRef.current !== 0) {
+            window.cancelAnimationFrame(dragFrameRef.current);
+            dragFrameRef.current = 0;
+          }
+        };
+
+        // 最近 80ms 轨迹均值估算甩动速度：过滤高回报率鼠标的单帧时间戳抖动，松手速度更干净。
+        const trailVelocity = (drag, nowT) => {
+          const trail = drag.trail;
+          while (trail.length > 2 && nowT - trail[0].t > 80) trail.shift();
+          if (trail.length < 2 || nowT - trail[trail.length - 1].t > 80) return 0;
+          const first = trail[0];
+          const lastSample = trail[trail.length - 1];
+          const dt = (lastSample.t - first.t) / 1000;
+          return dt >= 0.008 ? (lastSample.x - first.x) / dt : 0;
+        };
+
+        const onPointerDown = (event) => {
+          suppressClickRef.current = false;
+          if (event.button !== 0) return;
+          if (reduceMotion()) return;
+          // 只响应按下在按钮上的手势；点控件空白处不拖。
+          if (event.target?.closest?.('.ts-seg-btn') === null) return;
           dragRef.current = {
             id: event.pointerId,
-            // 坐标系：--ts-seg-x 相对 padding box，指针坐标先减掉 border 与左 padding。
-            contentLeft: rootBox.left + root.clientLeft + padLeft,
-            usable: root.clientWidth - padLeft - padRight,
             baseWidth: 0,
+            contentWidth: 0,
+            padLeft: 0,
+            paddingBoxLeft: 0,
             moved: false,
             startX: event.clientX,
-            lastX: event.clientX,
-            lastT: event.timeStamp,
-            vx: 0,
+            startT: event.timeStamp,
+            pointerClientX: event.clientX,
+            trail: [{ x: event.clientX, t: event.timeStamp }],
           };
           /*
            * 这里**不能**立刻 setPointerCapture：捕获之后浏览器会把后续的 click
@@ -3994,10 +4221,20 @@ body:not([data-ds-dark-theme]) .tstip {
         const onPointerMove = (event) => {
           const drag = dragRef.current;
           if (drag === null || drag.id !== event.pointerId) return;
-          const dx = event.clientX - drag.startX;
-          if (!drag.moved && Math.abs(dx) < 3) return;
+          drag.pointerClientX = event.clientX;
           if (!drag.moved) {
+            const dx = event.clientX - drag.startX;
+            if (Math.abs(dx) < 3) return;
+            const box = measurePaddingBox();
+            const baseWidth = dragWRef.current > 0 ? dragWRef.current : 0;
+            // 尺寸未就绪时不进入半成品拖动状态，保证过渡类与选中态不被中途摘掉。
+            if (!(baseWidth > 0) || !(box.contentWidth > 0)) return;
             drag.moved = true;
+            drag.baseWidth = baseWidth;
+            drag.contentWidth = box.contentWidth;
+            drag.padLeft = box.padLeft;
+            drag.paddingBoxLeft = box.paddingBoxLeft;
+            suppressClickRef.current = true;
             // 确认是拖动之后才捕获指针：这样拖到控件外也不会丢事件，
             // 而单纯点击时不会被捕获、click 仍落在按钮上。
             // 某些环境（指针已释放、合成事件）会抛 InvalidStateError，捕获失败
@@ -4008,57 +4245,32 @@ body:not([data-ds-dark-theme]) .tstip {
             springOwnedRef.current = true;
             springCommitRef.current = null;
             root.classList.remove('ts-seg-glide');
-            drag.baseWidth = dragWRef.current > 0 ? dragWRef.current : 0;
-            drag.vx = 0;
-            drag.lastX = event.clientX;
-            drag.lastT = event.timeStamp;
+            drag.trail = [{ x: drag.startX, t: drag.startT }];
           }
-          const usable = drag.usable;
-          const baseWidth = drag.baseWidth;
-          if (!(baseWidth > 0) || !(usable > 0)) return;
-          /*
-           * 指示器的盒子宽度是 --ts-seg-w（不变），scaleX 以中心为原点放大，
-           * 所以视觉左边缘 = left - w·(s-1)/2。要让视觉中心跟着指针：
-           *   left = pointerX - w/2 + halfGrow
-           * 这里必须用**未拉伸**的宽度算中心，否则拉伸量会被重复计入位置，
-           * 表现就是「从最左拉到最右时，左边还往左偏」。
-           */
-          const stretch = 1 + Math.min(0.18, (Math.abs(dx) / usable) * 0.9);
-          const pointerX = event.clientX - drag.contentLeft;
-          const halfGrow = (baseWidth * (stretch - 1)) / 2;
-          const left = pointerX - baseWidth / 2 + halfGrow;
-          /*
-           * 夹取的是**视觉**边缘：
-           *   视觉左 = left - halfGrow ≥ 0
-           *   视觉右 = left + baseWidth + halfGrow ≤ usable
-           * 两边都把外扩量算进去，否则拉伸时会溢出控件（右侧最明显）。
-           */
-          const minLeft = halfGrow;
-          const maxLeft = usable - baseWidth - halfGrow;
-          const clamped = Math.max(minLeft, Math.min(Math.max(minLeft, maxLeft), left));
-          indicator.style.setProperty('--ts-seg-x', `${clamped.toFixed(2)}px`);
-          indicator.style.setProperty('--ts-seg-scale', stretch.toFixed(4));
-          // 采样指针速度（px/s），松手时交给位置弹簧当初始速度。
-          const dt = Math.max(1, event.timeStamp - drag.lastT) / 1000;
-          drag.vx = (event.clientX - drag.lastX) / dt;
-          drag.lastX = event.clientX;
-          drag.lastT = event.timeStamp;
-          dragVxRef.current = drag.vx;
-          // 记下来给 settle 用：它不能依赖 DOM 读回（节点可能被替换）。
-          dragScaleRef.current = stretch;
-          dragXRef.current = clamped;
-          dragWRef.current = baseWidth;
+          drag.trail.push({ x: event.clientX, t: event.timeStamp });
+          while (drag.trail.length > 2 && event.timeStamp - drag.trail[0].t > 120) drag.trail.shift();
+          scheduleDragPaint();
+        };
+
+        const finishDragCleanup = (event, drag) => {
+          cancelDragFrame();
+          try { root.releasePointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
+          dragRef.current = null;
         };
 
         const onPointerUp = (event) => {
           const drag = dragRef.current;
           if (drag === null || drag.id !== event.pointerId) return;
-          dragRef.current = null;
-          // 同上：没有成功捕获过（或指针已失效）时会抛，吞掉即可。
-          try { root.releasePointerCapture?.(event.pointerId); } catch { /* 忽略 */ }
-          if (!drag.moved) return;
-          // 松手前停顿超过 80ms：按静止松手处理，不带甩动速度。
-          if (event.timeStamp - drag.lastT > 80) dragVxRef.current = 0;
+          const moved = drag.moved;
+          if (moved) {
+            // 先同步刷出松手瞬间的最新位置与速度，settle 无缝接手不回跳。
+            drag.pointerClientX = event.clientX;
+            drag.trail.push({ x: event.clientX, t: event.timeStamp });
+            writeDragPoint(drag);
+            dragVxRef.current = trailVelocity(drag, event.timeStamp);
+          }
+          finishDragCleanup(event, drag);
+          if (!moved) return;
           const index = indexAt(event.clientX);
           const latest = latestRef.current;
           const target = index >= 0 ? latest.items[index] : undefined;
@@ -4069,15 +4281,39 @@ body:not([data-ds-dark-theme]) .tstip {
           if (commit) latest.onChange?.(target.id);
         };
 
+        const onPointerCancel = (event) => {
+          const drag = dragRef.current;
+          if (drag === null || drag.id !== event.pointerId) return;
+          const moved = drag.moved;
+          finishDragCleanup(event, drag);
+          if (!moved) return;
+          // 系统取消手势（非用户松手）：不提交新选中项，安静弹回当前选中项。
+          dragVxRef.current = 0;
+          const latest = latestRef.current;
+          const currentIndex = Math.max(0, latest.items.findIndex((item) => item.id === latest.value));
+          springCommitRef.current = null;
+          settle(currentIndex);
+        };
+
+        const onClickCapture = (event) => {
+          if (!suppressClickRef.current) return;
+          suppressClickRef.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        };
+
         root.addEventListener('pointerdown', onPointerDown);
         root.addEventListener('pointermove', onPointerMove);
         root.addEventListener('pointerup', onPointerUp);
-        root.addEventListener('pointercancel', onPointerUp);
+        root.addEventListener('pointercancel', onPointerCancel);
+        root.addEventListener('click', onClickCapture, true);
         return () => {
+          cancelDragFrame();
           root.removeEventListener('pointerdown', onPointerDown);
           root.removeEventListener('pointermove', onPointerMove);
           root.removeEventListener('pointerup', onPointerUp);
-          root.removeEventListener('pointercancel', onPointerUp);
+          root.removeEventListener('pointercancel', onPointerCancel);
+          root.removeEventListener('click', onClickCapture, true);
         };
         // 只挂一次：内部从 latestRef 读最新的 items / value / onChange，
         // 避免父组件重渲染时把进行中的拖动打断。
@@ -4552,7 +4788,13 @@ body:not([data-ds-dark-theme]) .tstip {
     // Fit the final sheet to the actual settings scrollport. Source and destination
     // are measured in the same frame, so narrow layouts and dragged buttons agree.
     function positionGearSheet(anchor, trigger, panel) {
-      const a = anchor.getBoundingClientRect(), g = trigger.getBoundingClientRect();
+      const a = anchor.getBoundingClientRect();
+      // 按钮正在果冻形变/回弹时，getBoundingClientRect 含 transform 偏移；
+      // 浮层起点要钉在未形变的布局位置上，否则回弹途中点开浮层会从歪掉的圆展开。
+      const jellyActive = trigger.hasAttribute('data-jelly');
+      const g = jellyActive
+        ? { left: a.left + trigger.offsetLeft, top: a.top + trigger.offsetTop, width: trigger.offsetWidth, height: trigger.offsetHeight, right: a.left + trigger.offsetLeft + trigger.offsetWidth, bottom: a.top + trigger.offsetTop + trigger.offsetHeight }
+        : trigger.getBoundingClientRect();
       matchGearCorners(trigger, panel);
       let l = 0, r = document.documentElement.clientWidth, t = 0, b = document.documentElement.clientHeight;
       for (let el = anchor.parentElement; el && el !== document.body; el = el.parentElement) {

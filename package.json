@@ -1,6 +1,6 @@
 {
   "name": "dsh-spend-ledger",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Token spend ledger settings page plus a sidebar footer row with the DeepSeek account balance and the official peak/off-peak state (24-hour strip, price table on the account badge): daily all-in token usage heatmap, cache efficiency, usage composition, and per-day session detail. Duplicated model calls are merged by message id, and a durable day ledger keeps recorded usage after a session is deleted.",
   "type": "module",
   "icon": "./icon.svg",
@@ -23,7 +23,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "test": "node tests/pricing.test.mjs && node tests/foldcache.test.mjs && node tests/budget.test.mjs && node tests/receipts.test.mjs",
+    "test": "node tests/pricing.test.mjs && node tests/foldcache.test.mjs && node tests/budget.test.mjs && node tests/receipts.test.mjs && node tests/ledger.test.mjs",
     "prepack": "npm test"
   },
   "dsh": {
@@ -66,7 +66,7 @@
   "author": "xiaobaga281",
   "engines": {
     "node": ">=20",
-    "dsh": "^0.3.0-rc.4"
+    "dsh": ">=0.3.0-rc.2 <0.5.0"
   },
   "publishConfig": {
     "access": "public",

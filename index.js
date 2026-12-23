@@ -303,7 +303,7 @@ async function collect(ctx, settings, folds, foldCache) {
   const byMessage = new Map();
   for (const [key, r] of receipts) if (r.msg) byMessage.set(r.msg, key);
 
-  // rc.4 records the inherited prefix cut separately from the session ID.
+  // Seeded forks record the inherited prefix cut (inheritedEventCount) separately from the session ID.
   // Preserve these small links so an id-less copied attempt still resolves
   // to its original (session, log position) after the parent is deleted.
   // V1 deduplicated message IDs globally. A duplicate present in another log
@@ -555,6 +555,8 @@ function ledgerFile(settings) {
   return path.join(home, 'storages', 'token-spend', 'ledger.json');
 }
 
+const ledgerFingerprints = new WeakMap();
+
 /** Keep unknown/corrupt ledgers intact rather than replacing history with an empty file. */
 async function loadLedger(settings) {
   let text;
@@ -563,13 +565,15 @@ async function loadLedger(settings) {
   const parsed = JSON.parse(text);
   const dict = o => o != null && typeof o === 'object' && !Array.isArray(o);
   if (parsed?.version === 1 && dict(parsed.days)) {
+    // Leave the fingerprint unset so a v1 book is persisted once in the v2 format.
     return { ...newBook(), legacy: { until: Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now(), days: parsed.days } };
   }
   if (parsed?.version !== LEDGER_VERSION || !dict(parsed.receipts) || !dict(parsed.lineage) || !dict(parsed.legacy?.days))
     throw new Error('Unsupported token ledger format; existing history was not overwritten');
+  // Snapshot the serialized string so an unchanged book after restart is not rewritten.
+  ledgerFingerprints.set(settings, JSON.stringify(parsed));
   return parsed;
 }
-const ledgerFingerprints = new WeakMap();
 async function saveLedger(settings, book) {
   const file = ledgerFile(settings);
   const json = JSON.stringify(book);
@@ -746,7 +750,7 @@ async function readEvents(ctx, id) {
   }
 }
 
-/** rc.4 lastAssistantStreamChunk: only the final raw usage chunk is a settlement sample. */
+/** Like lastAssistantStreamChunk: usage is never packed, so raw chunk records carry the final sample. */
 function lastStreamUsage(stream) {
   if (!Array.isArray(stream)) return undefined;
   return stream.findLast(r => r?.type === 'chunk' && r.chunk?.type === 'usage')?.chunk.usage;
