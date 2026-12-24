@@ -2,7 +2,7 @@
 
 ![消耗 1.6.3：真实插件界面，演示数据](https://cdn.jsdelivr.net/gh/xiaobaga281/dsh-spend-ledger@v1.6.3/assets/promo.png)
 
-`npm i dsh-spend-ledger` · [GitHub](https://github.com/xiaobaga281/dsh-spend-ledger) · [最新 Release（.tgz）](https://github.com/xiaobaga281/dsh-spend-ledger/releases/latest)
+`dsh plugin --profile web add github:xiaobaga281/dsh-spend-ledger` · [GitHub](https://github.com/xiaobaga281/dsh-spend-ledger) · [最新 Release（.tgz）](https://github.com/xiaobaga281/dsh-spend-ledger/releases/latest)
 
 **查看 DSH 记录的 Token 用量。** 左侧栏底部（「已登录 DeepSeek」上方）常驻一行余额与峰谷状态；设置里加一页「消耗」：汇总本机会话日志记录的用量，提供热力图、构成图、14 天趋势和当天明细——不联网读账单、不另建数据库。
 
@@ -54,10 +54,12 @@
 - 2026 年法定节假日（只收录放假日期，调休上班日不按工作日处理）：1/1–1/3、2/15–2/23、4/4–4/6、5/1–5/5、6/19–6/21、9/25–9/27、10/1–10/7。未收录年份只按周末和时段判断，不确认该年的法定节假日。
 - 时区一律按北京时间（固定 UTC+8），与机器时区无关。
 
-## 安装与配置
+## 安装与更新
+
+DSH 插件市场索引 [`market/index.json`](./market/index.json) 以 GitHub 固定提交为安装与更新来源，不再依赖 npm。
 
 ```bash
-npm i dsh-spend-ledger
+dsh plugin --profile web add github:xiaobaga281/dsh-spend-ledger
 ```
 
 装最新版也可直接从 [GitHub Releases](https://github.com/xiaobaga281/dsh-spend-ledger/releases/latest) 下载 `.tgz` 发布包。装好后由 Plugin Manager 加入当前 profile 的 bundle 列表，或直接选包目录 / 发布包安装。宿主代码改动需重启应用，客户端代码随页面重新加载。

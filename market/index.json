@@ -1,0 +1,142 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Spend Ledger Index",
+    "zh": "消耗账本插件索引"
+  },
+  "description": {
+    "en": "Plugin index for dsh-spend-ledger. Every version is installed and updated from a pinned GitHub commit, without relying on npm.",
+    "zh": "dsh-spend-ledger 的插件索引。所有版本都从固定的 GitHub 提交安装与更新，不依赖 npm。"
+  },
+  "metadata": {
+    "categories": {
+      "usage": {
+        "title": {
+          "en": "Usage",
+          "zh": "用量"
+        }
+      }
+    },
+    "labels": {
+      "tokens": {
+        "title": {
+          "en": "Tokens",
+          "zh": "Token 用量"
+        }
+      },
+      "cost": {
+        "title": {
+          "en": "Cost",
+          "zh": "费用"
+        }
+      },
+      "dashboard": {
+        "title": {
+          "en": "Dashboard",
+          "zh": "看板"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-spend-ledger",
+      "title": {
+        "en": "Spend Ledger",
+        "zh": "消耗"
+      },
+      "description": {
+        "en": "Token spend ledger for DeepSeek Harness: a sidebar row shows the account balance and official peak/off-peak state with a 24-hour strip and price table; the settings page renders a daily usage heatmap, cache efficiency, usage composition, 14-day trend and per-day session detail.",
+        "zh": "Token 用量账本：侧栏常驻余额与官方峰谷状态、24 小时条和价目表；设置页提供每日用量热力图、缓存效率、用量构成、14 天趋势和当天会话明细，重复模型调用按消息 ID 合并，会话删除后日账本仍保留用量记录。"
+      },
+      "icon": "icon.svg",
+      "author": "xiaobaga281",
+      "homepage": "https://github.com/xiaobaga281/dsh-spend-ledger#readme",
+      "repository": {
+        "url": "https://github.com/xiaobaga281/dsh-spend-ledger"
+      },
+      "metadata": {
+        "category": "usage",
+        "labels": [
+          "tokens",
+          "cost",
+          "dashboard"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.6.3",
+          "publishTimestamp": 1798069291,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "0493bf23e7317f9d0a015b70c8121a296bb78b8e"
+          }
+        },
+        {
+          "version": "1.6.2",
+          "publishTimestamp": 1797671871,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "7569d2be85eeda4385bbff35bf70dd0bff066783"
+          }
+        },
+        {
+          "version": "1.6.1",
+          "publishTimestamp": 1797571994,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "2dcdc603284412c32a46a6849d812fc5266f1de1"
+          }
+        },
+        {
+          "version": "1.6.0",
+          "publishTimestamp": 1797571768,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "d208923ecae13fd3b23f1275718ef3e92fbf4586"
+          }
+        },
+        {
+          "version": "1.3.0",
+          "publishTimestamp": 1796543744,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "39c7746121f0459fb9659131f7b411c7fd59f143"
+          }
+        },
+        {
+          "version": "1.2.2",
+          "publishTimestamp": 1795696877,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "bfb1d9db8073cfdc32c9a5f6812a85bb6c415a6c"
+          }
+        },
+        {
+          "version": "1.2.1",
+          "publishTimestamp": 1795695278,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "8445c29f40e3586c45405c558d28fbfb80f24004"
+          }
+        },
+        {
+          "version": "1.2.0",
+          "publishTimestamp": 1795692223,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xiaobaga281/dsh-spend-ledger",
+            "commit": "42a8c22d37bba03477f11b543ddc8510e398f5b6"
+          }
+        }
+      ]
+    }
+  ]
+}
